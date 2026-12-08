@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!docker-php.ini
+!composer.json
+!composer.lock
+!public/
+!public/**
+!src/
+!src/**
+!templates/
+!templates/**
+!database/
+!database/**
+!bin/
+!bin/**

@@ -8,17 +8,26 @@ use PDO;
 final class Database
 {
     private static ?self $instance = null;
-    private bool $sqliteAvailable;
+    private bool $sqlAvailable;
     private ?PDO $pdo = null;
     private string $filePath;
     private array $users = [];
 
     private function __construct()
     {
-        $this->sqliteAvailable = extension_loaded('pdo_sqlite') || class_exists(PDO::class) && in_array('sqlite', PDO::getAvailableDrivers(), true);
         $this->filePath = APP_DATA . '/users.json';
+        $driver = getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite';
+        if ($driver === 'mysql') {
+            $this->pdo = MySqlConnection::connect();
+            $this->sqlAvailable = true;
+            return;
+        }
+        if ($driver !== 'sqlite') {
+            throw new \RuntimeException('Unbekannter FOTOAPP_DB_DRIVER: ' . $driver);
+        }
+        $this->sqlAvailable = extension_loaded('pdo_sqlite') || class_exists(PDO::class) && in_array('sqlite', PDO::getAvailableDrivers(), true);
 
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $this->initializeSqlite();
             return;
         }
@@ -48,7 +57,7 @@ final class Database
 
     public function createUser(string $username, string $password, string $role): int
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $now = date('c');
             $stmt = $this->pdo->prepare('INSERT INTO users (username, password_hash, role, active, created_at, updated_at) VALUES (:username, :password_hash, :role, 1, :created_at, :updated_at)');
             $stmt->execute([
@@ -84,7 +93,7 @@ final class Database
 
     public function updateUser(int $id, string $username, string $password, string $role): void
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $params = [
                 ':id' => $id,
                 ':username' => $username,
@@ -122,7 +131,7 @@ final class Database
 
     public function toggleUser(int $id): void
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $stmt = $this->pdo->prepare('UPDATE users SET active = CASE active WHEN 1 THEN 0 ELSE 1 END, updated_at = :updated_at WHERE id = :id');
             $stmt->execute([':updated_at' => date('c'), ':id' => $id]);
 
@@ -143,7 +152,7 @@ final class Database
 
     public function deleteUser(int $id): void
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $stmt = $this->pdo->prepare('DELETE FROM users WHERE id = :id');
             $stmt->execute([':id' => $id]);
 
@@ -163,7 +172,7 @@ final class Database
 
     public function findUserByUsername(string $username): ?array
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $stmt = $this->pdo->prepare('SELECT * FROM users WHERE username = :username LIMIT 1');
             $stmt->execute([':username' => $username]);
             $row = $stmt->fetch();
@@ -182,7 +191,7 @@ final class Database
 
     public function findUserById(int $id): ?array
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $stmt = $this->pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
             $stmt->execute([':id' => $id]);
             $row = $stmt->fetch();
@@ -201,7 +210,7 @@ final class Database
 
     public function allUsers(): array
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             return $this->pdo->query('SELECT * FROM users ORDER BY role DESC, username ASC')->fetchAll();
         }
 
@@ -220,7 +229,7 @@ final class Database
 
     public function countActiveAdmins(): int
     {
-        if ($this->sqliteAvailable) {
+        if ($this->sqlAvailable) {
             $stmt = $this->pdo->query("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1");
             return (int) $stmt->fetchColumn();
         }

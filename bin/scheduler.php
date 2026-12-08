@@ -1,0 +1,43 @@
+<?php
+declare(strict_types=1);
+
+date_default_timezone_set('Europe/Zurich');
+require __DIR__ . '/../src/helpers.php';
+require __DIR__ . '/../src/MigrationConfig.php';
+require __DIR__ . '/../src/MigrationSchedule.php';
+$mode = $argv[1] ?? 'retention';
+if (!in_array($mode, ['retention', 'migration'], true)) {
+    fwrite(STDERR, "Unbekannter Scheduler-Modus.\n");
+    exit(1);
+}
+$lastAttempt = '';
+while (true) {
+    $today = date('Y-m-d');
+    $testRequested = $mode === 'migration' && is_file(__DIR__ . '/../storage/data/migration-test.request');
+    $scheduleKey = $today;
+    if ($mode === 'migration') {
+        try {
+            $scheduleKey = \FotoApp\MigrationSchedule::dueKey(\FotoApp\MigrationConfig::load(), new DateTimeImmutable('now'));
+        } catch (Throwable $error) {
+            error_log('Migrationszeitplan ungueltig: ' . $error->getMessage());
+            sleep(20);
+            continue;
+        }
+        $scheduled = $scheduleKey !== null && $lastAttempt !== $scheduleKey;
+    } else {
+        $scheduled = date('H:i') === '03:00' && $lastAttempt !== $today;
+    }
+    if ($testRequested || $scheduled) {
+        $script = $mode === 'migration' ? 'migrate.php' : 'retention.php';
+        $argument = $testRequested ? '--test' : '--scheduled';
+        $process = proc_open([PHP_BINARY, __DIR__ . '/' . $script, $argument], [STDIN, STDOUT, STDERR], $pipes);
+        if (!is_resource($process)) {
+            error_log('Wartungsauftrag konnte nicht gestartet werden.');
+        } elseif (proc_close($process) !== 0) {
+            error_log('Wartungsauftrag fehlgeschlagen.');
+        } elseif (!$testRequested) {
+            $lastAttempt = $scheduleKey;
+        }
+    }
+    sleep(20);
+}

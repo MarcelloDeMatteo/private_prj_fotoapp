@@ -1,0 +1,145 @@
+<?php
+declare(strict_types=1);
+?>
+<div class="card">
+    <div class="card-body p-4">
+        <h1 class="h4 mb-3">Servermigration</h1>
+        <p class="text-secondary">Quellserver eintragen und speichern, danach Testmigration starten. Status und Fehler erscheinen nach dem Aktualisieren unten. Die Kopien bleiben getrennt von der laufenden App; ein erfolgreicher Lauf ist keine Freigabe zur Abschaltung des alten Servers.</p>
+        <form id="migrationForm" method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="row g-3">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="action" value="save">
+            <div class="col-md-3">
+                <label class="form-label" for="migration_protocol">Protokoll</label>
+                <select class="form-select" id="migration_protocol" name="migration_protocol">
+                    <option value="sftp" <?= ($migrationConfig['protocol'] ?? 'sftp') === 'sftp' ? 'selected' : '' ?>>SFTP</option>
+                    <option value="ftp" <?= ($migrationConfig['protocol'] ?? '') === 'ftp' ? 'selected' : '' ?>>FTP (unverschlüsselt)</option>
+                </select>
+            </div>
+            <div class="col-md-5"><label class="form-label">Host</label><input class="form-control" name="migration_host" value="<?= htmlspecialchars((string)($migrationConfig['host'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
+            <div class="col-md-2"><label class="form-label">Port</label><input class="form-control" name="migration_port" type="number" min="1" max="65535" value="<?= (int)($migrationConfig['port'] ?? 22) ?>" required></div>
+            <div class="col-md-6"><label class="form-label">Benutzer</label><input class="form-control" name="migration_username" value="<?= htmlspecialchars((string)($migrationConfig['username'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
+            <div class="col-md-6"><label class="form-label">Passwort</label><input class="form-control" name="migration_password" type="password" autocomplete="new-password"><div class="form-text">Leer lassen, um ein gespeichertes Passwort beizubehalten.</div></div>
+            <div class="col-12"><label class="form-label">SFTP-Hostschlüssel-Fingerprint (SHA256)</label><input class="form-control" name="migration_fingerprint" value="<?= htmlspecialchars((string)($migrationConfig['fingerprint'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"><div class="form-text">Für SFTP erforderlich. Fingerprint über einen vertrauenswürdigen zweiten Weg vom Serveradministrator beziehen. FTP überträgt Zugangsdaten unverschlüsselt.</div></div>
+            <div class="col-md-8"><label class="form-label" for="migration_search_root">Suchstart auf dem Quellserver</label><input class="form-control" id="migration_search_root" name="migration_search_root" value="/" placeholder="/"><div class="form-text">Die Prüfung durchsucht höchstens 100 Verzeichnisse bis zwei Ebenen unter diesem Pfad. Bei Bedarf einen engeren Startpfad angeben.</div></div>
+            <div class="col-md-4 d-flex align-items-center"><button type="button" class="btn btn-outline-primary" id="detectPaths">Verbindung prüfen und Pfade suchen</button></div>
+            <div class="col-12" id="pathDetection" aria-live="polite"></div>
+            <div class="col-12" id="pathChoices" hidden>
+                <label class="form-label" for="pathCandidate">Gefundene Quelle auswählen und bestätigen</label>
+                <select class="form-select" id="pathCandidate"></select>
+                <button type="button" class="btn btn-outline-primary mt-2" id="usePaths">Auswahl übernehmen</button>
+            </div>
+            <div class="col-12"><label class="form-label">Absoluter Quellpfad zum storage-Verzeichnis</label><input class="form-control" name="migration_storage_path" value="<?= htmlspecialchars((string)($migrationConfig['storage_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zur/app/storage" required></div>
+            <div class="col-12"><label class="form-label">Absoluter Quellpfad zu den Uploads</label><input class="form-control" name="migration_uploads_path" value="<?= htmlspecialchars((string)($migrationConfig['uploads_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zu/uploads" required></div>
+            <div class="col-12"><hr><h2 class="h5">Zeitplanung für den vollständigen Kopierlauf</h2></div>
+            <div class="col-md-4"><label class="form-label" for="schedule_type">Wiederholung</label>
+                <select class="form-select" id="schedule_type" name="migration_schedule_type">
+                    <option value="daily" <?= ($migrationConfig['schedule_type'] ?? 'daily') === 'daily' ? 'selected' : '' ?>>Täglich</option>
+                    <option value="once" <?= ($migrationConfig['schedule_type'] ?? '') === 'once' ? 'selected' : '' ?>>Einmalig</option>
+                </select>
+            </div>
+            <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                var form = document.getElementById('migrationForm');
+                var detect = document.getElementById('detectPaths');
+                var message = document.getElementById('pathDetection');
+                var choices = document.getElementById('pathChoices');
+                var select = document.getElementById('pathCandidate');
+                var candidates = [];
+                var sourceFields = ['migration_protocol', 'migration_host', 'migration_port', 'migration_username', 'migration_password', 'migration_fingerprint', 'migration_search_root'];
+                function sourceSignature() {
+                    return JSON.stringify(sourceFields.map(function (name) { return form.elements[name].value; }));
+                }
+                sourceFields.forEach(function (name) {
+                    form.elements[name].addEventListener('input', function () {
+                        choices.hidden = true;
+                    });
+                    form.elements[name].addEventListener('change', function () {
+                        choices.hidden = true;
+                    });
+                });
+                detect.addEventListener('click', function () {
+                    var source = sourceSignature();
+                    detect.disabled = true;
+                    choices.hidden = true;
+                    message.textContent = 'Verbindung und Quellverzeichnisse werden geprüft …';
+                    fetch(<?= json_encode(FotoApp\route_url('admin.migration.detect'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>, {
+                        method: 'POST',
+                        body: new FormData(form),
+                        headers: { 'Accept': 'application/json' }
+                    }).then(function (response) {
+                        return response.json().then(function (data) {
+                            if (!response.ok) throw new Error(data.error || 'Pfadprüfung fehlgeschlagen.');
+                            return data;
+                        });
+                    }).then(function (data) {
+                        if (source !== sourceSignature()) {
+                            message.textContent = 'Verbindungseinstellungen wurden geändert. Bitte erneut suchen.';
+                            return;
+                        }
+                        candidates = data.candidates;
+                        select.replaceChildren();
+                        if (!candidates.length) {
+                            message.textContent = 'Keine passende Quelle gefunden. Suchstart ändern oder Pfade manuell eintragen.';
+                        } else {
+                            var placeholder = document.createElement('option');
+                            placeholder.value = '';
+                            placeholder.textContent = 'Bitte auswählen';
+                            select.appendChild(placeholder);
+                            candidates.forEach(function (candidate, index) {
+                                var option = document.createElement('option');
+                                option.value = String(index);
+                                option.textContent = candidate.storage_path + (candidate.uploads_path ? ' · Uploads: ' + candidate.uploads_path : ' · Uploadpfad manuell angeben');
+                                select.appendChild(option);
+                            });
+                            choices.hidden = false;
+                            message.textContent = candidates.length + ' passende Quelle(n) gefunden. Bitte auswählen und übernehmen.';
+                        }
+                        if (data.skipped || data.limited) {
+                            message.textContent += ' Die Suche war unvollständig (nicht lesbare Verzeichnisse oder Suchlimit).';
+                        }
+                    }).catch(function (error) {
+                        message.textContent = 'Pfadprüfung fehlgeschlagen: ' + error.message;
+                    }).finally(function () {
+                        detect.disabled = false;
+                    });
+                });
+                document.getElementById('usePaths').addEventListener('click', function () {
+                    if (select.value === '') {
+                        message.textContent = 'Bitte zuerst eine Quelle auswählen.';
+                        return;
+                    }
+                    var candidate = candidates[Number(select.value)];
+                    form.elements.migration_storage_path.value = candidate.storage_path;
+                    form.elements.migration_uploads_path.value = candidate.uploads_path;
+                    message.textContent = candidate.uploads_path
+                        ? 'Pfade übernommen. Bitte prüfen und Migrationseinstellungen speichern.'
+                        : 'Storage-Pfad übernommen. Uploadpfad manuell eintragen und Einstellungen speichern.';
+                });
+            });
+            </script>
+            <div class="col-md-4"><label class="form-label" for="schedule_date">Datum (nur einmalig)</label><input class="form-control" id="schedule_date" name="migration_schedule_date" type="date" value="<?= htmlspecialchars((string)($migrationConfig['schedule_date'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"></div>
+            <div class="col-md-4"><label class="form-label" for="schedule_time">Uhrzeit (Europe/Zurich)</label><input class="form-control" id="schedule_time" name="migration_schedule_time" type="time" required value="<?= htmlspecialchars((string)($migrationConfig['schedule_time'] ?? '02:00'), ENT_QUOTES, 'UTF-8') ?>"></div>
+            <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="migration_enabled" id="migration_enabled" value="1" <?= !empty($migrationConfig['enabled']) ? 'checked' : '' ?>><label class="form-check-label" for="migration_enabled">Zeitgesteuerten Kopierlauf aktivieren</label></div>
+                <div class="form-text">Einmalige Läufe werden nach einem Ausfall beim nächsten Start nachgeholt. Tägliche Läufe werden höchstens eine Stunde nach der eingestellten Zeit nachgeholt. Ein fehlgeschlagener Lauf wird angezeigt und nicht automatisch erneut gestartet.</div>
+            </div>
+            <div class="col-12"><button class="btn btn-primary">Migrationseinstellungen speichern</button></div>
+        </form>
+        <form method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="mt-4">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="action" value="test">
+            <button class="btn btn-outline-primary">Testmigration starten</button>
+            <span class="form-text">Verwendet die zuletzt gespeicherten Einstellungen und kopiert nur wenige Dateien.</span>
+        </form>
+        <?php foreach (['test' => 'Testmigration', 'full' => 'Zeitgesteuerter Lauf'] as $type => $label): ?>
+            <?php if (isset($migrationStatuses[$type])): $status = $migrationStatuses[$type]; ?>
+                <div class="mt-3"><strong><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>:</strong>
+                    <?= htmlspecialchars((string)($status['date'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?> –
+                    <?= htmlspecialchars((string)($status['state'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?>
+                    <?php if (isset($status['result'])): ?>(<?= (int)($status['result']['copied'] ?? 0) ?> kopiert, <?= (int)($status['result']['unchanged'] ?? 0) ?> unverändert)<?php endif; ?>
+                    <?php if (!empty($status['error'])): ?> – <?= htmlspecialchars((string)$status['error'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
+                </div>
+            <?php endif; ?>
+        <?php endforeach; ?>
+        <p class="form-text mt-3">Die Datenbankdatei kann während des Betriebs inkonsistent sein. Der Lauf prüft keine vollständige inhaltliche Gleichheit und übernimmt keine Daten in die aktive MySQL-Datenbank. Vor der Umschaltung ist ein konsistenter Endabgleich nötig.</p>
+    </div>
+</div>

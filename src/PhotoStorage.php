@@ -136,7 +136,7 @@ final class PhotoStorage
             'photos' => $photos,
         ];
 
-        if ($savedCount > 0) {
+        if ($savedCount > 0 && (getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') !== 'mysql') {
             file_put_contents(APP_MANIFESTS . '/' . $manifestId . '.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
         }
 
@@ -387,6 +387,7 @@ final class PhotoStorage
 
     public function streamLocalFile(string $path, string $mimeType): void
     {
+        $path = $this->resolveLocalPath($path);
         if (!is_file($path)) {
             http_response_code(404);
             echo 'Datei nicht gefunden';
@@ -400,6 +401,7 @@ final class PhotoStorage
 
     public function deleteLocalFile(string $path): void
     {
+        $path = $this->resolveLocalPath($path);
         if (is_file($path)) {
             unlink($path);
         }
@@ -407,9 +409,20 @@ final class PhotoStorage
 
     public function renameLocalFile(string $oldPath, string $newPath): void
     {
+        $oldPath = $this->resolveLocalPath($oldPath);
         if (is_file($oldPath)) {
             rename($oldPath, $newPath);
         }
+    }
+
+    private function resolveLocalPath(string $path): string
+    {
+        if (is_file($path)) {
+            return $path;
+        }
+
+        $localPath = APP_UPLOADS . '/' . basename(str_replace('\\', '/', $path));
+        return is_file($localPath) ? $localPath : $path;
     }
 
     private function syncRemote(string $localPath, string $fileName): void
@@ -548,6 +561,10 @@ final class PhotoStorage
             }
         }
 
+        if ((getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') === 'mysql') {
+            $store = new MySqlManifestStore(MySqlConnection::connect());
+            $maxSequence = max($maxSequence, $store->maxSequence($safeOrder, $safeCategory));
+        }
         return $maxSequence + 1;
     }
 }

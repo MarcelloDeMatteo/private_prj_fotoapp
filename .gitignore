@@ -1,0 +1,16 @@
+/.env
+/vendor/
+/storage/maintenance.lock
+/storage/manifests/
+/storage/uploads/
+/storage/data/retention-status.json
+/storage/data/retention-status.json.*.tmp
+/storage/retention-quarantine/
+/storage/recovery/
+/storage/migration/
+/storage/data/migration-config.json
+/storage/data/migration-config.json.*.tmp
+/storage/data/migration-*.json
+/storage/data/migration-*.json.*.tmp
+/storage/data/migration-test.request
+/storage/data/migration.lock

@@ -62,6 +62,10 @@ final class Config
                 'enabled' => true,
                 'seconds' => 60,
             ],
+            'retention' => [
+                'enabled' => false,
+                'days' => 200,
+            ],
             'remote' => [
                 'host' => '',
                 'port' => 21,

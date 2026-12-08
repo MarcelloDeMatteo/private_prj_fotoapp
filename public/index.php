@@ -196,6 +196,15 @@ if (!$auth->check() && $route !== 'login') {
     FotoApp\redirect('login');
 }
 
+if ($method === 'POST' && in_array($route, ['scan.upload', 'photo.delete', 'order.delete', 'order.delete.group', 'photo.edit', 'admin.settings'], true)) {
+    $maintenanceLock = fopen(FotoApp\APP_STORAGE . '/maintenance.lock', 'c');
+    if ($maintenanceLock === false || !flock($maintenanceLock, LOCK_EX | LOCK_NB)) {
+        http_response_code(503);
+        header('Retry-After: 60');
+        exit('Wartung läuft. Bitte später erneut versuchen.');
+    }
+}
+
 $user = $auth->user();
 
 if ($route === 'mode.switch' && $method === 'POST') {
@@ -269,7 +278,28 @@ if ($route === 'scan.upload' && $method === 'POST') {
     $result = $storage->storeUploads($orderNumber, $categoryCode, $files, $user, $config);
 
     if (($result['saved_count'] ?? 0) > 0) {
-        $photos->saveManifest($result['manifest']);
+        try {
+            $photos->saveManifest($result['manifest']);
+        } catch (\Throwable $error) {
+            error_log('Speichern der Foto-Metadaten fehlgeschlagen: ' . $error->getMessage());
+            if ((getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') === 'mysql') {
+                try {
+                    $recoveryDir = FotoApp\APP_STORAGE . '/recovery';
+                    if (!is_dir($recoveryDir) && !mkdir($recoveryDir, 0770, true)) {
+                        throw new \RuntimeException('Wiederherstellungsverzeichnis konnte nicht erstellt werden.');
+                    }
+                    $path = $recoveryDir . '/manifest-' . bin2hex(random_bytes(16)) . '.json';
+                    $json = json_encode($result['manifest'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    if (file_put_contents($path, $json, LOCK_EX) === false) {
+                        throw new \RuntimeException('Wiederherstellungsmanifest konnte nicht gespeichert werden.');
+                    }
+                    error_log('Foto-Metadaten zur Wiederherstellung gespeichert: ' . $path);
+                } catch (\Throwable $recoveryError) {
+                    error_log('Foto-Wiederherstellung fehlgeschlagen: ' . $recoveryError->getMessage());
+                }
+            }
+            throw $error;
+        }
     }
 
     $_SESSION['active_order_number'] = $orderNumber;
@@ -454,12 +484,19 @@ if ($route === 'search') {
     $query = trim((string)($_GET['q'] ?? ''));
     $category = trim((string)($_GET['category'] ?? ''));
     $owner = trim((string)($_GET['owner'] ?? ''));
-    $results = $photos->search($query, $category, $owner, $auth->isAdmin() ? null : (int) $user['id']);
+    $hasFilters = $query !== '' || $category !== '' || $owner !== '';
+    $page = max(1, min(100000, (int)($_GET['page'] ?? 1)));
+    $searchPage = $hasFilters
+        ? $photos->searchPage($query, $category, $owner, $auth->isAdmin() ? null : (int) $user['id'], $page)
+        : ['results' => [], 'hasNext' => false];
 
     View::render('search', [
         'appName' => $config['app_name'],
         'user' => $user,
-        'results' => $results,
+        'results' => $searchPage['results'],
+        'hasFilters' => $hasFilters,
+        'hasNext' => $searchPage['hasNext'],
+        'page' => $page,
         'query' => $query,
         'category' => $category,
         'owner' => $owner,
@@ -639,10 +676,120 @@ if ($route === 'admin.categories') {
     return;
 }
 
+if ($route === 'admin.migration.detect' && $method === 'POST') {
+    $auth->requireAdmin();
+    FotoApp\verify_csrf();
+    header('Content-Type: application/json; charset=utf-8');
+    $password = (string)($_POST['migration_password'] ?? '');
+    try {
+        require_once __DIR__ . '/../vendor/autoload.php';
+        $connection = FotoApp\MigrationConfig::connection([
+            'protocol' => $_POST['migration_protocol'] ?? '',
+            'host' => $_POST['migration_host'] ?? '',
+            'port' => $_POST['migration_port'] ?? '',
+            'username' => $_POST['migration_username'] ?? '',
+            'password' => $password,
+            'fingerprint' => $_POST['migration_fingerprint'] ?? '',
+        ]);
+        $password = $connection['password'];
+        $source = new FotoApp\MigrationSource($connection);
+        $finder = new FotoApp\MigrationPathFinder([$source, 'entries']);
+        echo json_encode($finder->find((string)($_POST['migration_search_root'] ?? '/')), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    } catch (Throwable $error) {
+        $message = $password === '' ? $error->getMessage() : str_replace($password, '[redacted]', $error->getMessage());
+        error_log('Migrationspfade: ' . $message);
+        http_response_code(400);
+        echo json_encode(['error' => $message], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+    return;
+}
+
+if ($route === 'admin.migration' && $method === 'POST') {
+    $auth->requireAdmin();
+    FotoApp\verify_csrf();
+    try {
+        if (($_POST['action'] ?? '') === 'save') {
+            FotoApp\MigrationConfig::save([
+                'enabled' => !empty($_POST['migration_enabled']),
+                'protocol' => $_POST['migration_protocol'] ?? '',
+                'host' => $_POST['migration_host'] ?? '',
+                'port' => $_POST['migration_port'] ?? '',
+                'username' => $_POST['migration_username'] ?? '',
+                'password' => $_POST['migration_password'] ?? '',
+                'fingerprint' => $_POST['migration_fingerprint'] ?? '',
+                'storage_path' => $_POST['migration_storage_path'] ?? '',
+                'uploads_path' => $_POST['migration_uploads_path'] ?? '',
+                'schedule_type' => $_POST['migration_schedule_type'] ?? 'daily',
+                'schedule_time' => $_POST['migration_schedule_time'] ?? '02:00',
+                'schedule_date' => $_POST['migration_schedule_date'] ?? '',
+            ]);
+            FotoApp\flash('success', 'Migrationseinstellungen gespeichert.');
+        } elseif (($_POST['action'] ?? '') === 'test') {
+            $migration = FotoApp\MigrationConfig::load();
+            if (empty($migration['host']) || empty($migration['password'])) {
+                throw new \RuntimeException('Bitte zuerst die Migrationseinstellungen speichern.');
+            }
+            if (file_put_contents(FotoApp\APP_DATA . '/migration-test.request', date('c'), LOCK_EX) === false) {
+                throw new \RuntimeException('Testauftrag konnte nicht gespeichert werden.');
+            }
+            FotoApp\flash('success', 'Testmigration beauftragt. Der Status erscheint nach kurzer Zeit hier.');
+        } else {
+            throw new \RuntimeException('Unbekannte Migrationsaktion.');
+        }
+    } catch (\RuntimeException|\JsonException $error) {
+        error_log('Migrationseinstellungen: ' . $error->getMessage());
+        FotoApp\flash('danger', $error->getMessage());
+    }
+    FotoApp\redirect('admin.migration');
+}
+
+if ($route === 'admin.migration' && $method === 'GET') {
+    $auth->requireAdmin();
+    $migrationConfig = FotoApp\MigrationConfig::load();
+    $migrationStatuses = [];
+    foreach (['test' => 'migration-test-status.json', 'full' => 'migration-status.json'] as $type => $file) {
+        $path = FotoApp\APP_DATA . '/' . $file;
+        if (is_file($path)) {
+            $status = json_decode((string)file_get_contents($path), true);
+            $migrationStatuses[$type] = is_array($status) ? $status : ['state' => 'invalid'];
+        }
+    }
+    View::render('admin_migration', [
+        'appName' => $config['app_name'],
+        'user' => $user,
+        'csrf' => FotoApp\csrf_token(),
+        'logoUrl' => $logoUrl,
+        'migrationConfig' => $migrationConfig,
+        'migrationStatuses' => $migrationStatuses,
+    ]);
+    return;
+}
+
 if ($route === 'admin.settings') {
     $auth->requireAdmin();
+    $tab = (string)($_GET['tab'] ?? 'general');
+    if (!in_array($tab, ['general', 'retention'], true)) {
+        http_response_code(400);
+        exit('Unbekannter Einstellungsbereich.');
+    }
     if ($method === 'POST') {
         FotoApp\verify_csrf();
+        if ($tab === 'retention') {
+            $retentionEnabled = !empty($_POST['retention_enabled']);
+            $retentionDays = filter_var($_POST['retention_days'] ?? null, FILTER_VALIDATE_INT);
+            if ($retentionDays === false || $retentionDays === null || $retentionDays < 1 || $retentionDays > 36500) {
+                FotoApp\flash('danger', 'Die Aufbewahrungsdauer muss zwischen 1 und 36500 Tagen liegen.');
+                FotoApp\redirect('admin.settings&tab=retention');
+            }
+            if ($retentionEnabled && (getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') !== 'mysql') {
+                FotoApp\flash('danger', 'Die automatische Löschung benötigt die MySQL-Datenbank.');
+                FotoApp\redirect('admin.settings&tab=retention');
+            }
+            $config['retention'] = ['enabled' => $retentionEnabled, 'days' => $retentionDays];
+            FotoApp\save_settings($config);
+            FotoApp\flash('success', 'Einstellungen gespeichert.');
+            FotoApp\redirect('admin.settings&tab=retention');
+        }
         $config['app_name'] = trim((string)($_POST['app_name'] ?? $config['app_name']));
         $timerEnabled = !empty($_POST['scan_timer_enabled']);
         $timerSeconds = (int)($_POST['scan_timer_seconds'] ?? ($config['scan_timer']['seconds'] ?? 60));
@@ -656,14 +803,6 @@ if ($route === 'admin.settings') {
             'enabled' => $timerEnabled,
             'seconds' => $timerSeconds,
         ];
-        $config['remote'] = [
-            'host' => trim((string)($_POST['remote_host'] ?? '')),
-            'port' => (int)($_POST['remote_port'] ?? 21),
-            'username' => trim((string)($_POST['remote_username'] ?? '')),
-            'password' => (string)($_POST['remote_password'] ?? ''),
-            'base_path' => trim((string)($_POST['remote_base_path'] ?? '')),
-        ];
-
         $logoFile = $_FILES['company_logo'] ?? null;
         if (is_array($logoFile) && (($logoFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK)) {
             $tmp = (string)($logoFile['tmp_name'] ?? '');
@@ -720,12 +859,22 @@ if ($route === 'admin.settings') {
         FotoApp\redirect('admin.settings');
     }
 
+    $retentionStatusFile = FotoApp\APP_DATA . '/retention-status.json';
+    $retentionStatus = null;
+    if (is_file($retentionStatusFile)) {
+        $retentionStatus = json_decode((string)file_get_contents($retentionStatusFile), true);
+        if (!is_array($retentionStatus)) {
+            $retentionStatus = ['state' => 'invalid'];
+        }
+    }
     View::render('admin_settings', [
         'appName' => $config['app_name'],
         'user' => $user,
         'config' => $config,
         'csrf' => FotoApp\csrf_token(),
         'logoUrl' => $logoUrl,
+        'retentionStatus' => $retentionStatus,
+        'tab' => $tab,
     ]);
     return;
 }

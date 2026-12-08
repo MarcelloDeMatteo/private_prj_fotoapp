@@ -1,0 +1,37 @@
+services:
+  fotoapp:
+    build: .
+    ports:
+      - "127.0.0.1:8080:80"
+    environment:
+      FOTOAPP_BASE_URL: http://localhost:8080
+      FOTOAPP_DB_DRIVER: ${FOTOAPP_DB_DRIVER:-sqlite}
+      FOTOAPP_MYSQL_HOST: ${FOTOAPP_MYSQL_HOST:-}
+      FOTOAPP_MYSQL_PORT: ${FOTOAPP_MYSQL_PORT:-3306}
+      FOTOAPP_MYSQL_DATABASE: ${FOTOAPP_MYSQL_DATABASE:-}
+      FOTOAPP_MYSQL_USER: ${FOTOAPP_MYSQL_USER:-}
+      FOTOAPP_MYSQL_PASSWORD: ${FOTOAPP_MYSQL_PASSWORD:-}
+    volumes:
+      - ./storage:/var/www/html/storage
+    restart: unless-stopped
+  scheduler:
+    build: .
+    entrypoint: ["php", "/var/www/html/bin/scheduler.php"]
+    user: "www-data"
+    environment:
+      FOTOAPP_DB_DRIVER: ${FOTOAPP_DB_DRIVER:-sqlite}
+      FOTOAPP_MYSQL_HOST: ${FOTOAPP_MYSQL_HOST:-}
+      FOTOAPP_MYSQL_PORT: ${FOTOAPP_MYSQL_PORT:-3306}
+      FOTOAPP_MYSQL_DATABASE: ${FOTOAPP_MYSQL_DATABASE:-}
+      FOTOAPP_MYSQL_USER: ${FOTOAPP_MYSQL_USER:-}
+      FOTOAPP_MYSQL_PASSWORD: ${FOTOAPP_MYSQL_PASSWORD:-}
+    volumes:
+      - ./storage:/var/www/html/storage
+    restart: unless-stopped
+  migration-scheduler:
+    build: .
+    entrypoint: ["php", "/var/www/html/bin/scheduler.php", "migration"]
+    user: "www-data"
+    volumes:
+      - ./storage:/var/www/html/storage
+    restart: unless-stopped

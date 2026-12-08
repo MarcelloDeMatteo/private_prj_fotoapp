@@ -112,9 +112,20 @@ usort($displayResults, static fn (array $a, array $b): int => strcmp((string)($b
                 </div>
             <?php endforeach; ?>
         </div>
+        <?php if ($page > 1 || $hasNext): ?>
+            <div class="card-body d-flex gap-2 align-items-center">
+                <?php if ($page > 1): ?>
+                    <a class="btn btn-outline-primary" href="<?= htmlspecialchars(FotoApp\route_url('search&' . http_build_query(['q' => $query, 'category' => $category, 'owner' => $owner, 'page' => $page - 1])), ENT_QUOTES, 'UTF-8') ?>">Zurück</a>
+                <?php endif; ?>
+                <span>Seite <?= $page ?></span>
+                <?php if ($hasNext): ?>
+                    <a class="btn btn-outline-primary" href="<?= htmlspecialchars(FotoApp\route_url('search&' . http_build_query(['q' => $query, 'category' => $category, 'owner' => $owner, 'page' => $page + 1])), ENT_QUOTES, 'UTF-8') ?>">Weiter</a>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
     <?php else: ?>
         <div class="card-body">
-            <div class="alert alert-light border mb-0">Keine Treffer.</div>
+            <div class="alert alert-light border mb-0"><?= $hasFilters ? 'Keine Treffer.' : 'Suchbegriff, Kategorie oder Benutzer eingeben, um Ergebnisse zu laden.' ?></div>
         </div>
     <?php endif; ?>
 </div>

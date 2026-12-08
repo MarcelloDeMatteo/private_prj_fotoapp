@@ -5,6 +5,15 @@ namespace FotoApp;
 
 final class PhotoRepository
 {
+    private ?MySqlManifestStore $mysql = null;
+
+    public function __construct()
+    {
+        if ((getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') === 'mysql') {
+            $this->mysql = new MySqlManifestStore(MySqlConnection::connect());
+        }
+    }
+
     // ...existing code...
         /**
          * Zählt alle Aufträge (Manifeste) nach Zeitraum.
@@ -18,9 +27,8 @@ final class PhotoRepository
             $dateToday = $now->format('Y-m-d');
             $dateYesterday = $now->modify('-1 day')->format('Y-m-d');
             $weekStart = $now->modify('monday this week')->format('Y-m-d');
-            foreach ($this->iterateManifests() as $item) {
+            foreach ($this->iterateOrderTimestamps() as $ts) {
                 $all++;
-                $ts = (string)($item['updated_at'] ?? $item['created_at'] ?? '');
                 if ($ts === '') continue;
                 try {
                     $dt = new \DateTimeImmutable($ts, $tz);
@@ -41,6 +49,9 @@ final class PhotoRepository
         }
     public function getManifest(string $manifestId): ?array
     {
+        if ($this->mysql !== null) {
+            return $this->mysql->get($manifestId);
+        }
         $path = $this->manifestPath($manifestId);
         if (!is_file($path)) {
             return null;
@@ -53,6 +64,10 @@ final class PhotoRepository
 
     public function saveManifest(array $manifest): void
     {
+        if ($this->mysql !== null) {
+            $this->mysql->save($manifest);
+            return;
+        }
         file_put_contents($this->manifestPath($manifest['manifest_id']), json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
     }
 
@@ -103,6 +118,10 @@ final class PhotoRepository
             $storage->deleteLocalFile((string)($photo['local_path'] ?? ''));
         }
 
+        if ($this->mysql !== null) {
+            $this->mysql->delete($manifestId);
+            return;
+        }
         $manifestPath = $this->manifestPath($manifestId);
         if (is_file($manifestPath)) {
             unlink($manifestPath);
@@ -151,6 +170,9 @@ final class PhotoRepository
 
     public function search(string $query, string $category, string $owner, ?int $ownerId): array
     {
+        if ($this->mysql !== null) {
+            return $this->mysql->search($query, $category, $owner, $ownerId);
+        }
         $queryLower = strtolower($query);
         $ownerLower = strtolower($owner);
         $results = [];
@@ -178,8 +200,29 @@ final class PhotoRepository
         return $results;
     }
 
+    public function searchPage(string $query, string $category, string $owner, ?int $ownerId, int $page, int $pageSize = 50): array
+    {
+        if ($this->mysql !== null) {
+            return $this->mysql->search($query, $category, $owner, $ownerId, $page, $pageSize);
+        }
+        $results = $this->search($query, $category, $owner, $ownerId);
+        $groups = [];
+        foreach ($results as $result) {
+            $key = strtolower((string)($result['order_number'] ?? '') . '|' . (string)($result['user_id'] ?? 0));
+            $groups[$key][] = $result;
+        }
+        $selected = array_slice(array_values($groups), ($page - 1) * $pageSize, $pageSize);
+        return [
+            'results' => $selected === [] ? [] : array_merge(...$selected),
+            'hasNext' => count($groups) > $page * $pageSize,
+        ];
+    }
+
     public function recentForUser(?int $userId, bool $todayOnly = false): array
     {
+        if ($this->mysql !== null) {
+            return $this->mysql->recent($userId, $todayOnly);
+        }
         $today = date('Y-m-d');
         $items = [];
         foreach ($this->iterateManifests() as $item) {
@@ -202,6 +245,9 @@ final class PhotoRepository
 
     public function manifestsForGroup(string $orderNumber, string $categoryCode, int $userId, ?string $datePrefix = null): array
     {
+        if ($this->mysql !== null) {
+            return $this->mysql->group($orderNumber, $categoryCode, $userId, $datePrefix);
+        }
         $items = [];
         foreach ($this->iterateManifests() as $item) {
             if ((string)($item['order_number'] ?? '') !== $orderNumber) {
@@ -233,6 +279,10 @@ final class PhotoRepository
      */
     private function iterateManifests(): \Generator
     {
+        if ($this->mysql !== null) {
+            yield from $this->mysql->all();
+            return;
+        }
         $files = glob(APP_MANIFESTS . '/*.json') ?: [];
         foreach ($files as $file) {
             $decoded = json_decode((string) file_get_contents($file), true);
@@ -240,6 +290,17 @@ final class PhotoRepository
                 $decoded['manifest_file'] = basename($file);
                 yield $decoded;
             }
+        }
+    }
+
+    private function iterateOrderTimestamps(): \Generator
+    {
+        if ($this->mysql !== null) {
+            yield from $this->mysql->timestamps();
+            return;
+        }
+        foreach ($this->iterateManifests() as $item) {
+            yield (string)($item['updated_at'] ?? $item['created_at'] ?? '');
         }
     }
 
