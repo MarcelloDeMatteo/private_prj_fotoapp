@@ -1,5 +1,10 @@
 /.env
 /vendor/
+/storage/app.sqlite
+/storage/app.sqlite-*
+/storage/data/categories.json
+/storage/data/settings.json
+/storage/logs/*.log
 /storage/maintenance.lock
 /storage/manifests/
 /storage/uploads/

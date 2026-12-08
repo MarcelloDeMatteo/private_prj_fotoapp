@@ -42,6 +42,9 @@ Die App ist unter `http://localhost:8080` erreichbar. Der Container bindet
 `storage` aus dem Projektordner ein: Benutzer, Einstellungen und Fotos bleiben
 beim Neustart erhalten und Änderungen wirken sich direkt auf diese Dateien aus.
 Nicht gleichzeitig mit einer anderen Instanz auf dieselben Daten schreiben.
+Lokale Datenbank-, Einstellungs- und Logdateien werden nicht in Git gespeichert.
+Eine neue Arbeitskopie enthält daher nicht die bisherigen Benutzer und
+Einstellungen; diese müssen bei Bedarf separat gesichert und übernommen werden.
 
 Stoppen mit `docker compose down`; die gespeicherten Daten bleiben erhalten.
 Nach Codeänderungen den Startbefehl erneut ausführen. Der Port ist nur lokal
