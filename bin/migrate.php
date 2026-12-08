@@ -4,6 +4,11 @@ declare(strict_types=1);
 use FotoApp\MigrationConfig;
 use FotoApp\MigrationCopy;
 use FotoApp\MigrationSource;
+use FotoApp\MigrationVerifier;
+use FotoApp\MigrationPreflight;
+use FotoApp\MigrationApply;
+use FotoApp\MigrationPackage;
+use FotoApp\MySqlConnection;
 
 require __DIR__ . '/../vendor/autoload.php';
 require __DIR__ . '/../src/helpers.php';
@@ -11,15 +16,23 @@ require __DIR__ . '/../src/MigrationConfig.php';
 require __DIR__ . '/../src/MigrationSchedule.php';
 require __DIR__ . '/../src/MigrationSource.php';
 require __DIR__ . '/../src/MigrationCopy.php';
+require __DIR__ . '/../src/MigrationVerifier.php';
+require __DIR__ . '/../src/MigrationPreflight.php';
+require __DIR__ . '/../src/MigrationApply.php';
+require __DIR__ . '/../src/MigrationPackage.php';
+require __DIR__ . '/../src/MaintenanceGate.php';
+require __DIR__ . '/../src/MySqlConnection.php';
+require __DIR__ . '/../src/MySqlManifestStore.php';
 
 date_default_timezone_set('Europe/Zurich');
 $mode = $argv[1] ?? '';
-if (!in_array($mode, ['--test', '--scheduled'], true)) {
-    fwrite(STDERR, "Aufruf: php bin/migrate.php --test|--scheduled\n");
+if (!in_array($mode, ['--test', '--scheduled', '--local-import'], true)) {
+    fwrite(STDERR, "Aufruf: php bin/migrate.php --test|--scheduled|--local-import\n");
     exit(1);
 }
 $test = $mode === '--test';
-$statusPath = FotoApp\APP_DATA . ($test ? '/migration-test-status.json' : '/migration-status.json');
+$local = $mode === '--local-import';
+$statusPath = FotoApp\APP_DATA . ($local ? '/migration-local-import-status.json' : ($test ? '/migration-test-status.json' : '/migration-status.json'));
 $lock = null;
 $started = false;
 $password = '';
@@ -51,6 +64,38 @@ try {
             throw new RuntimeException('Testauftrag konnte nicht entfernt werden.');
         }
     }
+    if ($local) {
+        $status = ['date' => date('Y-m-d'), 'started_at' => date('c'), 'state' => 'running', 'phase' => 'verifying'];
+        migrationStatus($statusPath, $status);
+        $started = true;
+        $request = FotoApp\APP_DATA . '/migration-local-import.request';
+        if (is_link($request) || !is_file($request)) {
+            throw new RuntimeException('Bestaetigter lokaler Importauftrag fehlt.');
+        }
+        $content = file_get_contents($request);
+        $confirmation = $content === false ? null : json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($confirmation) || ($confirmation['confirmed'] ?? null) !== true || !unlink($request)) {
+            throw new RuntimeException('Lokaler Importauftrag ist ungueltig oder konnte nicht entfernt werden.');
+        }
+        if ((getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') !== 'mysql') {
+            throw new RuntimeException('Die lokale Uebernahme benoetigt MySQL.');
+        }
+        $stage = FotoApp\APP_STORAGE . '/migration/local-import';
+        $result = ['verified' => (new MigrationPackage($stage))->verify()];
+        $preflight = new MigrationPreflight($stage, 'sqlite');
+        $result['preflight'] = $preflight->inspect();
+        $status['phase'] = 'importing';
+        $status['result'] = $result;
+        migrationStatus($statusPath, $status);
+        $result['import'] = (new MigrationApply(FotoApp\APP_STORAGE, MySqlConnection::connect()))->run($stage, $preflight);
+        $status['state'] = 'completed';
+        $status['finished_at'] = date('c');
+        $status['result'] = $result;
+        $status['notice'] = 'Lokale Daten uebernommen. Bitte mit einem uebernommenen Benutzer anmelden und Daten pruefen.';
+        migrationStatus($statusPath, $status);
+        echo json_encode($status, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+        return;
+    }
     $config = MigrationConfig::load();
     $password = (string)($config['password'] ?? '');
     if (!$test && empty($config['enabled'])) {
@@ -79,12 +124,17 @@ try {
     }
     migrationStatus($statusPath, $status);
     $started = true;
+    $final = !$test && !empty($config['final_cutover']);
+    if ($final && ((getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') !== 'mysql'
+        || !FotoApp\MigrationSchedule::finalStartAllowed($config, new DateTimeImmutable('now')))) {
+        throw new RuntimeException('Finale Uebernahme benoetigt MySQL und einen einmaligen Termin, der hoechstens eine Stunde zurueckliegt.');
+    }
     $base = FotoApp\APP_STORAGE . '/migration';
     if (is_link($base) || (!is_dir($base) && !mkdir($base, 0700, true))) {
         throw new RuntimeException('Migrationsverzeichnis konnte nicht sicher erstellt werden.');
     }
     $source = new MigrationSource($config);
-    $stage = $base . ($test ? '/test' : '/full');
+    $stage = $base . ($test ? '/test' : ($final ? '/final-' . bin2hex(random_bytes(8)) : '/full'));
     $lastProgress = 0;
     $copy = new MigrationCopy($source, $stage, static function (array $result) use (&$status, &$lastProgress, $statusPath): void {
         if (time() - $lastProgress >= 5) {
@@ -95,10 +145,34 @@ try {
         }
     });
     $result = $copy->run($config, $test);
+    if ($final) {
+        $status['phase'] = 'verifying';
+        $status['result'] = $result;
+        migrationStatus($statusPath, $status);
+        $lastProgress = 0;
+        $verifier = new MigrationVerifier([$source, 'entries'], [$source, 'stat'], [$source, 'download'],
+            static function (int $verified) use (&$status, &$lastProgress, $statusPath): void {
+                if (time() - $lastProgress >= 5) {
+                    $status['verified'] = $verified;
+                    $status['updated_at'] = date('c');
+                    migrationStatus($statusPath, $status);
+                    $lastProgress = time();
+                }
+            });
+        $result['verified'] = $verifier->verify($config, $stage);
+        $preflight = new MigrationPreflight($stage, (string)($config['user_source'] ?? 'auto'));
+        $result['preflight'] = $preflight->inspect();
+        $status['phase'] = 'importing';
+        $status['result'] = $result;
+        migrationStatus($statusPath, $status);
+        $result['import'] = (new MigrationApply(FotoApp\APP_STORAGE, MySqlConnection::connect()))->run($stage, $preflight);
+    }
     $status['state'] = 'completed';
     $status['finished_at'] = date('c');
     $status['result'] = $result;
-    $status['notice'] = 'Dateikopie abgeschlossen; kein konsistenter Live-Snapshot und keine Abschaltfreigabe.';
+    $status['notice'] = $final
+        ? 'Uebernahme abgeschlossen. Alte App bis zur manuellen Abschlusspruefung gestoppt lassen.'
+        : 'Dateikopie abgeschlossen; kein konsistenter Live-Snapshot und keine Abschaltfreigabe.';
     migrationStatus($statusPath, $status);
     echo json_encode($status, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 } catch (Throwable $error) {

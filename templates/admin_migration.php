@@ -4,7 +4,17 @@ declare(strict_types=1);
 <div class="card">
     <div class="card-body p-4">
         <h1 class="h4 mb-3">Servermigration</h1>
-        <p class="text-secondary">Quellserver eintragen und speichern, danach Testmigration starten. Status und Fehler erscheinen nach dem Aktualisieren unten. Die Kopien bleiben getrennt von der laufenden App; ein erfolgreicher Lauf ist keine Freigabe zur Abschaltung des alten Servers.</p>
+        <p class="text-secondary">Quellserver eintragen und speichern, danach Testmigration starten. Status und Fehler erscheinen nach dem Aktualisieren unten. Ohne ausdrückliche Auswahl der finalen Übernahme bleiben Kopien getrennt von der laufenden App.</p>
+        <h2 class="h5">Lokalen Export übernehmen</h2>
+        <p class="text-secondary">Ein mit <code>bin/export-local.php</code> erstelltes Paket muss zuvor in <code>storage/migration/local-import</code> auf dem Ziel liegen. Die Anleitung beschreibt den Transfer.</p>
+        <form method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="mb-4">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="action" value="local-import">
+            <div class="form-check"><input class="form-check-input" type="checkbox" name="local_import_confirm" id="local_import_confirm" value="1" required><label class="form-check-label" for="local_import_confirm">Ich bestätige, dass die bestehenden Zielbenutzer, Aufträge, Fotos und Einstellungen nach einer Sicherung ersetzt werden.</label></div>
+            <button class="btn btn-outline-primary mt-2">Lokalen Export übernehmen</button>
+        </form>
+        <hr>
+        <h2 class="h5">Alten Server kopieren</h2>
         <form id="migrationForm" method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="row g-3">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" value="save">
@@ -30,6 +40,14 @@ declare(strict_types=1);
             </div>
             <div class="col-12"><label class="form-label">Absoluter Quellpfad zum storage-Verzeichnis</label><input class="form-control" name="migration_storage_path" value="<?= htmlspecialchars((string)($migrationConfig['storage_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zur/app/storage" required></div>
             <div class="col-12"><label class="form-label">Absoluter Quellpfad zu den Uploads</label><input class="form-control" name="migration_uploads_path" value="<?= htmlspecialchars((string)($migrationConfig['uploads_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zu/uploads" required></div>
+            <div class="col-md-6"><label class="form-label" for="migration_user_source">Benutzerquelle der alten App</label>
+                <select class="form-select" id="migration_user_source" name="migration_user_source">
+                    <option value="auto" <?= ($migrationConfig['user_source'] ?? 'auto') === 'auto' ? 'selected' : '' ?>>Automatisch prüfen</option>
+                    <option value="sqlite" <?= ($migrationConfig['user_source'] ?? '') === 'sqlite' ? 'selected' : '' ?>>SQLite</option>
+                    <option value="json" <?= ($migrationConfig['user_source'] ?? '') === 'json' ? 'selected' : '' ?>>users.json</option>
+                </select>
+                <div class="form-text">Bei unterschiedlichen Benutzerbeständen bricht die automatische Prüfung ab. Nur nach Prüfung des alten Servers die aktive Quelle auswählen.</div>
+            </div>
             <div class="col-12"><hr><h2 class="h5">Zeitplanung für den vollständigen Kopierlauf</h2></div>
             <div class="col-md-4"><label class="form-label" for="schedule_type">Wiederholung</label>
                 <select class="form-select" id="schedule_type" name="migration_schedule_type">
@@ -122,6 +140,12 @@ declare(strict_types=1);
             <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="migration_enabled" id="migration_enabled" value="1" <?= !empty($migrationConfig['enabled']) ? 'checked' : '' ?>><label class="form-check-label" for="migration_enabled">Zeitgesteuerten Kopierlauf aktivieren</label></div>
                 <div class="form-text">Einmalige Läufe werden nach einem Ausfall beim nächsten Start nachgeholt. Tägliche Läufe werden höchstens eine Stunde nach der eingestellten Zeit nachgeholt. Ein fehlgeschlagener Lauf wird angezeigt und nicht automatisch erneut gestartet.</div>
             </div>
+            <div class="col-12">
+                <div class="form-check"><input class="form-check-input" type="checkbox" name="migration_final_cutover" id="migration_final_cutover" value="1" <?= !empty($migrationConfig['final_cutover']) ? 'checked' : '' ?>><label class="form-check-label" for="migration_final_cutover">Nach dem einmaligen Kopierlauf Daten endgültig übernehmen</label></div>
+                <div class="form-check"><input class="form-check-input" type="checkbox" name="migration_source_stopped" id="migration_source_stopped" value="1"><label class="form-check-label" for="migration_source_stopped">Ich bestätige: Die alte App ist bereits gestoppt und bleibt bis zur Abschlussprüfung schreibgeschützt.</label></div>
+                <div class="form-check"><input class="form-check-input" type="checkbox" name="migration_source_backend_confirm" id="migration_source_backend_confirm" value="1"><label class="form-check-label" for="migration_source_backend_confirm">Ich habe geprüft: Die alte App verwendet SQLite oder users.json und nicht MySQL.</label></div>
+                <div class="form-text">Die Übernahme ersetzt Benutzer, Aufträge, Fotos und Einstellungen des Ziels nach einer Sicherung. Sie prüft jede Datei erneut und deaktiviert die Foto-Aufbewahrung. Ein um mehr als eine Stunde verpasster Termin wird nicht automatisch übernommen. Bestehende Sitzungen werden beendet.</div>
+            </div>
             <div class="col-12"><button class="btn btn-primary">Migrationseinstellungen speichern</button></div>
         </form>
         <form method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="mt-4">
@@ -130,16 +154,22 @@ declare(strict_types=1);
             <button class="btn btn-outline-primary">Testmigration starten</button>
             <span class="form-text">Verwendet die zuletzt gespeicherten Einstellungen und kopiert nur wenige Dateien.</span>
         </form>
-        <?php foreach (['test' => 'Testmigration', 'full' => 'Zeitgesteuerter Lauf'] as $type => $label): ?>
+        <?php foreach (['local' => 'Lokale Übernahme', 'test' => 'Testmigration', 'full' => 'Zeitgesteuerter Lauf'] as $type => $label): ?>
             <?php if (isset($migrationStatuses[$type])): $status = $migrationStatuses[$type]; ?>
                 <div class="mt-3"><strong><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>:</strong>
                     <?= htmlspecialchars((string)($status['date'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?> –
                     <?= htmlspecialchars((string)($status['state'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?>
+                    <?php if (!empty($status['phase'])): ?> – <?= htmlspecialchars((string)$status['phase'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
                     <?php if (isset($status['result'])): ?>(<?= (int)($status['result']['copied'] ?? 0) ?> kopiert, <?= (int)($status['result']['unchanged'] ?? 0) ?> unverändert)<?php endif; ?>
+                    <?php if (isset($status['verified'])): ?> – <?= (int)$status['verified'] ?> Dateien geprüft<?php endif; ?>
+                    <?php if (isset($status['result']['verified'])): ?> – <?= (int)$status['result']['verified'] ?> Einträge geprüft<?php endif; ?>
+                    <?php if (isset($status['result']['import'])): ?> – <?= (int)$status['result']['import']['users'] ?> Benutzer, <?= (int)$status['result']['import']['manifests'] ?> Aufträge, <?= (int)$status['result']['import']['photos'] ?> Fotoverweise übernommen<?php endif; ?>
+                    <?php if (!empty($status['result']['import']['backup'])): ?> – Sicherung: <?= htmlspecialchars((string)$status['result']['import']['backup'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
+                    <?php if (!empty($status['notice'])): ?> – <?= htmlspecialchars((string)$status['notice'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
                     <?php if (!empty($status['error'])): ?> – <?= htmlspecialchars((string)$status['error'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
                 </div>
             <?php endif; ?>
         <?php endforeach; ?>
-        <p class="form-text mt-3">Die Datenbankdatei kann während des Betriebs inkonsistent sein. Der Lauf prüft keine vollständige inhaltliche Gleichheit und übernimmt keine Daten in die aktive MySQL-Datenbank. Vor der Umschaltung ist ein konsistenter Endabgleich nötig.</p>
+        <p class="form-text mt-3">Ein reiner Kopierlauf ist keine Abschaltfreigabe. Bei der finalen Übernahme muss die alte App bereits gestoppt sein und bis zur Abschlussprüfung gestoppt bleiben; die App kann dies nicht selbst überprüfen.</p>
     </div>
 </div>

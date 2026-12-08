@@ -22,6 +22,12 @@ if (MigrationSchedule::dueKey($once, $now('2026-12-08 06:19:00')) !== null
     || MigrationSchedule::dueKey($once, $now('2026-12-10 12:00:00')) !== 'once:2026-12-08T06:20') {
     throw new RuntimeException('Einmalige Zeitplanung stimmt nicht.');
 }
+if (MigrationSchedule::finalStartAllowed($once, $now('2026-12-08 06:19:59'))
+    || !MigrationSchedule::finalStartAllowed($once, $now('2026-12-08 07:19:59'))
+    || MigrationSchedule::finalStartAllowed($once, $now('2026-12-08 07:20:00'))
+    || MigrationSchedule::finalStartAllowed($daily, $now('2026-12-08 23:45:00'))) {
+    throw new RuntimeException('Sicherheitsfenster fuer die finale Uebernahme stimmt nicht.');
+}
 if (MigrationSchedule::dueKey(['enabled' => true, 'schedule_type' => 'daily', 'schedule_time' => '02:30'], $now('2026-03-29 03:15:00')) !== null) {
     throw new RuntimeException('Nicht existierende Sommerzeit darf nicht gestartet werden.');
 }
@@ -55,6 +61,27 @@ try {
     MigrationConfig::save($input);
     if (MigrationConfig::load()['schedule_type'] !== 'once') {
         throw new RuntimeException('Zeitplanung wurde nicht gespeichert.');
+    }
+    $future = new DateTimeImmutable('+2 days', $timezone);
+    $input['schedule_date'] = $future->format('Y-m-d');
+    $input['schedule_time'] = '12:00';
+    $input['enabled'] = true;
+    $input['final_cutover'] = true;
+    try {
+        MigrationConfig::save($input);
+        throw new LogicException('Finale Uebernahme ohne bestaetigten Quellstopp wurde akzeptiert.');
+    } catch (RuntimeException $expected) {
+    }
+    $input['source_stopped'] = true;
+    try {
+        MigrationConfig::save($input);
+        throw new LogicException('Finale Uebernahme ohne bestaetigten Datenbanktyp wurde akzeptiert.');
+    } catch (RuntimeException $expected) {
+    }
+    $input['source_backend_confirm'] = true;
+    MigrationConfig::save($input);
+    if (empty(MigrationConfig::load()['final_cutover'])) {
+        throw new RuntimeException('Finale Uebernahme wurde nicht gespeichert.');
     }
 } finally {
     if (is_file($dir . '/migration-config.json')) {

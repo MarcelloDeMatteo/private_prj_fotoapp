@@ -10,6 +10,7 @@ require __DIR__ . '/../src/Config.php';
 require __DIR__ . '/../src/MySqlConnection.php';
 require __DIR__ . '/../src/MySqlManifestStore.php';
 require __DIR__ . '/../src/PhotoRetention.php';
+require __DIR__ . '/../src/MaintenanceGate.php';
 
 date_default_timezone_set('Europe/Zurich');
 $mode = $argv[1] ?? '';
@@ -19,6 +20,7 @@ if (!in_array($mode, ['--scheduled', '--preview'], true)) {
 }
 $statusPath = FotoApp\APP_DATA . '/retention-status.json';
 $lock = null;
+$cutoverLock = null;
 $started = false;
 
 function saveRetentionStatus(string $path, array $status): void
@@ -37,6 +39,7 @@ function saveRetentionStatus(string $path, array $status): void
 }
 
 try {
+    $cutoverLock = FotoApp\MaintenanceGate::acquire(FotoApp\APP_STORAGE);
     $lock = fopen(FotoApp\APP_STORAGE . '/maintenance.lock', 'c');
     if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
         throw new RuntimeException('Ein anderer Schreib- oder Wartungsvorgang laeuft.');
@@ -85,5 +88,8 @@ try {
 } finally {
     if (is_resource($lock)) {
         fclose($lock);
+    }
+    if (is_resource($cutoverLock)) {
+        fclose($cutoverLock);
     }
 }

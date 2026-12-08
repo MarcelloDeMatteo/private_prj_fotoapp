@@ -31,14 +31,26 @@ final class MigrationConfig
         $storage = self::path((string)($input['storage_path'] ?? ''));
         $uploads = self::path((string)($input['uploads_path'] ?? ''));
         $schedule = MigrationSchedule::settings($input);
+        $final = !empty($input['final_cutover']);
+        $userSource = (string)($input['user_source'] ?? 'auto');
+        if (!in_array($userSource, ['auto', 'sqlite', 'json'], true)) {
+            throw new RuntimeException('Ungueltige Benutzerquelle.');
+        }
+        if ($final && (empty($input['enabled']) || $schedule['schedule_type'] !== 'once'
+            || empty($input['source_stopped']) || empty($input['source_backend_confirm']))) {
+            throw new RuntimeException('Die finale Uebernahme erfordert eine einmalige Planung, eine gestoppte Quelle und die Bestaetigung des SQLite-/Dateibetriebs.');
+        }
         if (!empty($input['enabled']) && $schedule['schedule_type'] === 'once'
-            && (empty($previous['enabled']) || MigrationSchedule::settings($previous) !== $schedule)
+            && (empty($previous['enabled']) || MigrationSchedule::settings($previous) !== $schedule
+                || ($final && empty($previous['final_cutover'])))
             && MigrationSchedule::dateTime($schedule['schedule_date'], $schedule['schedule_time']) <= new \DateTimeImmutable('now')) {
             throw new RuntimeException('Der einmalige Kopierlauf muss in der Zukunft liegen.');
         }
         $config = ['enabled' => !empty($input['enabled'])] + $connection + [
             'storage_path' => $storage,
             'uploads_path' => $uploads,
+            'final_cutover' => $final,
+            'user_source' => $userSource,
         ] + $schedule;
         $path = APP_DATA . '/migration-config.json';
         $temporary = $path . '.' . bin2hex(random_bytes(6)) . '.tmp';

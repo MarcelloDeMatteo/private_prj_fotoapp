@@ -4,6 +4,13 @@
 /storage/app.sqlite-*
 /storage/data/categories.json
 /storage/data/settings.json
+/storage/data/database.json
+/storage/data/database.json.*.tmp
+/storage/data/auth-epoch*
+/storage/setup.lock
+/storage/cutover.lock
+/storage/cutover.json
+/storage/cutover.json.*.tmp
 /storage/logs/*.log
 /storage/maintenance.lock
 /storage/manifests/
@@ -13,6 +20,7 @@
 /storage/retention-quarantine/
 /storage/recovery/
 /storage/migration/
+/storage/exports/
 /storage/data/migration-config.json
 /storage/data/migration-config.json.*.tmp
 /storage/data/migration-*.json

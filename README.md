@@ -51,14 +51,122 @@ Nach Codeänderungen den Startbefehl erneut ausführen. Der Port ist nur lokal
 freigegeben; für einen Zugriff von anderen Geräten müssen Portfreigabe und
 `FOTOAPP_BASE_URL` in `compose.yaml` passend angepasst werden.
 
-## Demo-Zugänge
+## Portainer-Stack und Ersteinrichtung
 
-Beim ersten Start werden zwei Demo-Accounts angelegt:
+`compose.portainer.yaml` verwendet das Image `fotoapp:latest` für die App und
+beide Scheduler. Es baut kein Image auf dem Zielserver. Die drei Dienste teilen
+das persistente Volume `fotoapp_storage`; ein Löschen des Volumes löscht die
+darin gespeicherten Dateien. Die Datenbank liegt separat auf dem MySQL-Server.
+
+Im Portainer-Stack müssen `FOTOAPP_BASE_URL` und ein zufälliger, geheimer
+`FOTOAPP_SETUP_TOKEN` mit mindestens 32 Zeichen gesetzt werden. Der Schlüssel
+wird einmalig im Einrichtungsformular eingegeben. Ein Schlüssel kann lokal mit
+`php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'` erzeugt werden. Ihn nicht
+in Git speichern oder weitergeben. Optional sind `FOTOAPP_PORT`
+(Standard 8080) und `FOTOAPP_BIND_IP` (127.0.0.1). Die Standardbindung erlaubt
+nur Zugriff vom Docker-Host; für VPN oder ein internes Netz muss die Bindung
+angepasst und durch Firewall-Regeln geschützt werden. Die Einrichtung nur über
+eine vertrauenswürdige, geschützte Verbindung durchführen.
+
+Beim ersten Aufruf fragt der Installer nach dem Einrichtungsschlüssel, einer
+neuen, leeren MySQL-Datenbank auf dem vorhandenen Server und einem neuen
+Administrator. Der MySQL-Benutzer benötigt Rechte zum Erstellen und Benutzen
+der Tabellen. `localhost` als MySQL-Host bezeichnet innerhalb des Containers
+diesen Container, nicht den Linux-Server. Der Installer erstellt keine
+Datenbank und verweigert bereits befüllte Datenbanken. Schlägt die Einrichtung
+nach einer teilweisen Tabellenanlage fehl, muss die Datenbank vor einem erneuten
+Versuch geprüft werden. Die MySQL-Zugangsdaten werden außerhalb des Webroots im
+persistenten Volume unter `storage/data/database.json` gespeichert und sind im
+Klartext enthalten; den Host und Backups entsprechend schützen.
+
+Das Image-TAR enthält weder Datenbankdaten noch Uploads. Mit
+`docker load -i fotoapp.tar` wird es auf dem Linux-Docker-Host geladen;
+anschließend in Portainer einen Stack mit dem Inhalt von
+`compose.portainer.yaml` erstellen und die Variablen setzen. Das bereitgestellte
+Image ist für `linux/amd64` gebaut; für ARM muss ein passendes Image gebaut
+werden. Ein Umbenennen oder Entfernen des Stack-Volumes kann Datenverlust
+verursachen.
+
+Für einen späteren Import reicht es, den Stack zunächst zu starten und das
+Einrichtungsformular offen zu lassen. Falls ein lokales Exportpaket bereits im
+Zielvolume liegt, kann seine Übernahme im Formular angefordert werden. Sie
+ersetzt auch den gerade angelegten Administrator; danach gelten die
+Benutzerkonten des Pakets. Alternativ die Einrichtung zunächst abschließen und
+den Import später unter **Servermigration** starten.
+
+## Lokale Daten auf den Zielserver übertragen
+
+Dieser Weg exportiert die **lokale MySQL-App**, nicht die Daten des alten
+Servers. Bei einer anschließenden finalen Servermigration werden die lokalen
+Benutzer, Aufträge, Fotos und Einstellungen auf dem Ziel durch die Daten des
+alten Servers ersetzt, nicht zusammengeführt.
+
+1. Zunächst getrennte, wiederherstellbare Backups der lokalen Datenbank und des
+   `storage`-Verzeichnisses sowie, falls bereits Daten vorhanden sind, des
+   Zielvolumes und der Ziel-MySQL-Datenbank erstellen.
+2. Im lokalen Projektordner das aktuelle Image bauen und alle drei Dienste
+   anhalten. Auch andere Zugriffe auf dieselbe Datenbank und dieselben Dateien
+   müssen während des Exports gestoppt sein. Der folgende einmalige Container
+   verwendet die MySQL-Angaben der lokalen Compose-Konfiguration:
+
+   ```powershell
+   docker compose build fotoapp
+   docker compose stop fotoapp scheduler migration-scheduler
+   docker compose run --rm --no-deps --user www-data fotoapp php bin/export-local.php --confirm-stopped
+   ```
+
+   Der Befehl muss erfolgreich enden und gibt den Paketpfad als `path` aus.
+   Auf dem Windows-Host liegt das Paket im Projekt unter
+   `storage\exports\export-...`. Es enthält Benutzer samt Passworthashes,
+   Aufträge, Einstellungen und Uploads. Die Quelldatenbank-Konfiguration und
+   Migrationspasswörter werden nicht exportiert. Bei fehlgeschlagenem Export
+   ein unvollständiges Verzeichnis nicht importieren.
+3. Das **gesamte** Exportverzeichnis einschließlich `package.json` vertraulich
+   und über einen authentifizierten Kanal auf den Linux-Zielhost übertragen.
+   Es enthält sensible Daten. Die Prüfsummen erkennen Beschädigungen, schützen
+   aber nicht gegen absichtliche Manipulation durch Dritte.
+4. Den Portainer-Stack mindestens einmal starten, damit Docker das Volume
+   initialisiert. Den tatsächlichen Namen des App-Containers in Portainer oder
+   mit `docker ps` ermitteln. Die folgenden Platzhalter auf dem Linux-Zielhost
+   anpassen; das Importverzeichnis darf noch nicht existieren:
+
+   ```sh
+   APP_CONTAINER='<app-containername>'
+   EXPORT_DIR='<absoluter-pfad-zum-übertragenen-exportverzeichnis>'
+   docker exec --user www-data "$APP_CONTAINER" mkdir -p /var/www/html/storage/migration
+   docker exec --user www-data "$APP_CONTAINER" mkdir /var/www/html/storage/migration/local-import
+   docker cp "$EXPORT_DIR/." "$APP_CONTAINER:/var/www/html/storage/migration/local-import/"
+   docker exec --user root "$APP_CONTAINER" chown -R www-data:www-data /var/www/html/storage/migration/local-import
+   ```
+
+   Nur fortfahren, wenn **alle** Befehle erfolgreich waren. Ein bereits
+   vorhandenes Importverzeichnis nicht überschreiben: erst seinen Inhalt und
+   laufende Aufträge prüfen. Das Paket während des Imports nicht verändern.
+5. Im Installer die lokale Übernahme auswählen oder als Administrator unter
+   **Servermigration → Lokalen Export übernehmen** bestätigen. Der
+   `migration-scheduler` prüft das Paket und importiert es. Den Status durch
+   Aktualisieren der Seite prüfen; er steht auch in
+   `storage/data/migration-local-import-status.json`. Danach mit einem
+   übernommenen Benutzer anmelden und Benutzer, Aufträge, Fotos und
+   Einstellungen prüfen. Die automatische Foto-Aufbewahrung ist nach der
+   Übernahme deaktiviert.
+
+Die lokale App kann nach abgeschlossenem Export mit `docker compose up -d`
+wieder gestartet werden. Spätere Änderungen sind nicht im exportierten
+Snapshot enthalten. Exportpakete und auf den Zielhost kopierte Pakete nach
+erfolgreicher Prüfung entsprechend den eigenen Sicherheits- und
+Aufbewahrungsregeln behandeln.
+
+## Demo-Zugänge (SQLite)
+
+Beim ersten Start mit SQLite werden zwei Demo-Accounts angelegt:
 
 - Admin: `admin` / `Admin123!`
 - User: `scanner` / `Scanner123!`
 
 Bitte diese Passwörter nach dem ersten Login ändern, bevor die App produktiv genutzt wird.
+Bei der MySQL-Einrichtung wird stattdessen der im Installer angegebene
+Administrator erstellt.
 
 ## Speicher
 
@@ -72,12 +180,12 @@ muss für einen Migrationstest nicht eingerichtet werden.
 
 Das SQLite-Backend für die Benutzerverwaltung ist in [database/schema.sql](database/schema.sql) definiert.
 
-## MySQL (Vorbereitung)
+## MySQL
 
-MySQL ist optional und speichert Benutzer sowie Auftrags- und Fotometadaten.
-Einstellungen und Fotodateien liegen weiterhin in Dateien. Die vollständige
-Servermigration und ein automatischer Abgleich sind damit **nicht** umgesetzt.
-Bis zur vollständigen Migration bleibt SQLite der Standard.
+MySQL speichert Benutzer sowie Auftrags- und Fotometadaten. Einstellungen und
+Fotodateien liegen weiterhin in Dateien. Lokal bleibt SQLite der Standard,
+sofern MySQL nicht ausdrücklich konfiguriert wurde. Der Portainer-Stack
+verwendet MySQL.
 
 Für einen isolierten Test eine leere MySQL-/MariaDB-Datenbank bereitstellen und
 [database/mysql.sql](database/mysql.sql) darin ausführen. Anschließend die
@@ -107,7 +215,7 @@ importiert. Bei Fehlern wird der gesamte jeweilige Import zurückgerollt.
 Fotos werden dadurch nicht kopiert. Diese beiden Importe stellen keine Freigabe
 zur Abschaltung des alten Servers dar.
 
-## Test- und Zwischenmigration
+## Servermigration: Test, Kopie und finale Übernahme
 
 Unter **Servermigration** SFTP oder FTP, Host, Port, Benutzer,
 Passwort und die absoluten Quellpfade zum `storage`-Verzeichnis der alten App
@@ -148,13 +256,54 @@ Sommerzeitumstellung entfällt ein täglicher Lauf, wenn die gewählte Ortszeit
 nicht existiert. Ein fehlgeschlagener Lauf wird angezeigt und für denselben
 Termin nicht automatisch wiederholt.
 
-**Wichtig:** Auch ein erfolgreicher Lauf ist kein konsistenter SQLite-Snapshot
-und keine Freigabe, den alten Server abzuschalten. Laufende Änderungen können
-zwischen den kopierten Dateien auftreten. Die Zwischenkopie wird nicht automatisch
-in die aktive MySQL-Datenbank oder die aktiven Uploads übernommen. Für die spätere
-Umschaltung sind ein konsistenter Datenbank-Snapshot, ein kontrollierter
-Endabgleich und eine separate Überprüfung nötig. Die Importprogramme verweigern
-den Import in nicht leere Tabellen.
+Ein reiner Kopierlauf ist kein konsistenter Live-Snapshot und ändert die aktive
+App nicht. Eine erfolgreiche Testmigration oder Zwischenkopie ist **keine**
+Freigabe, den alten Server abzuschalten.
+
+Für die **finale Übernahme**:
+
+1. Unabhängige, wiederherstellbare Backups von Quelle und Ziel erstellen und
+   freien Platz für frische Kopie, Sicherung und Ziel prüfen. Die Quelle muss
+   SQLite bzw. dateibasierte Benutzer und dateibasierte Manifeste verwenden;
+   eine alte App mit MySQL als aktivem Backend wird nicht unterstützt.
+2. Die alte App und alle schreibenden Prozesse **vor der Bestätigung** sauber
+   stoppen und bis zur Abschlussprüfung gestoppt lassen. Sicherstellen, dass
+   keine anderen Prozesse SQLite, Einstellungen oder Uploads ändern. Die App
+   kann diese Schreibpause über FTP/SFTP nicht selbst überprüfen.
+3. In **Servermigration** Benutzerquelle, **Einmalig**, zukünftiges Datum und
+   Uhrzeit (Europe/Zurich) einstellen und den Kopierlauf aktivieren. Finale
+   Übernahme und beide Bestätigungen auswählen und speichern. Bei
+   unterschiedlichen SQLite- und `users.json`-Benutzerbeständen bricht die
+   automatische Auswahl ab; erst nach Prüfung des alten Servers die aktive
+   Benutzerquelle ausdrücklich wählen.
+4. Der Scheduler erstellt zum Termin eine **frische** Kopie. Er liest alle
+   Quelldateien erneut für einen SHA-256-Vergleich, prüft SQLite, Benutzer,
+   Manifeste und Fotoverweise und übernimmt nur bei Erfolg. Das zweite Lesen
+   benötigt zusätzlich Zeit und Bandbreite. Während der Übernahme sind
+   Webzugriffe gesperrt; Zielbenutzer, Aufträge, Fotos und Einstellungen werden
+   ersetzt, nicht zusammengeführt. Sitzungen werden beendet und die
+   Foto-Aufbewahrung deaktiviert.
+5. Am Morgen Status und Fehler unter **Servermigration** prüfen; Details stehen
+   in `storage/data/migration-status.json` und den Logs des
+   `migration-scheduler`-Containers. `completed` bedeutet, dass die technische
+   Übernahme durchgelaufen ist, ersetzt aber nicht die manuelle Prüfung:
+   Benutzeranmeldung, Anzahl und Stichproben von Aufträgen und Fotos,
+   Einstellungen sowie unabhängige Backups kontrollieren. Erst danach über eine
+   Abschaltung des alten Servers entscheiden.
+
+Ein finaler Termin wird höchstens eine Stunde nach dem vorgesehenen Zeitpunkt
+nachgeholt; ein fehlgeschlagener Lauf wird nicht automatisch wiederholt.
+Abhängig von Dateianzahl und Netzwerk kann die Übernahme wesentlich länger als
+eine Stunde dauern; die Grenze betrifft nur den Start.
+
+Vor dem Dateitausch und MySQL-Import legt die App eine Sicherung unter
+`storage/recovery/cutover-...` auf **demselben Volume** an. Diese ersetzt kein
+externes Backup. Bei Absturz oder unklarem Transaktionsstatus kann
+`storage/cutover.json` bestehen bleiben und die App mit HTTP 503 gesperrt sein.
+Den Marker nicht blind löschen und keinen neuen Import erzwingen: Datenbank,
+Sicherungsordner und aktive Dateien zuerst fachkundig prüfen und aus einem
+unabhängigen Backup wiederherstellen. Eine automatische Wiederherstellung
+dieses Zustands ist nicht implementiert.
 
 ## Foto-Aufbewahrung
 

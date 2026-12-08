@@ -72,6 +72,23 @@ if ($bootstrapPath === null) {
     exit;
 }
 
+require_once $appRoot . '/src/MaintenanceGate.php';
+try {
+    $cutoverLock = FotoApp\MaintenanceGate::acquire($appRoot . '/storage');
+} catch (RuntimeException $error) {
+    error_log('Wartungssperre: ' . $error->getMessage());
+    http_response_code(503);
+    header('Retry-After: 60');
+    exit('Die Foto-App befindet sich in Wartung. Bitte spaeter erneut versuchen.');
+}
+
+if (getenv('FOTOAPP_SETUP_TOKEN') !== false
+    && !file_exists($appRoot . '/storage/data/database.json')
+    && !is_link($appRoot . '/storage/data/database.json')) {
+    require __DIR__ . '/setup.php';
+    exit;
+}
+
 try {
     require $bootstrapPath;
 } catch (\Throwable $error) {
@@ -722,8 +739,18 @@ if ($route === 'admin.migration' && $method === 'POST') {
                 'schedule_type' => $_POST['migration_schedule_type'] ?? 'daily',
                 'schedule_time' => $_POST['migration_schedule_time'] ?? '02:00',
                 'schedule_date' => $_POST['migration_schedule_date'] ?? '',
+                'final_cutover' => !empty($_POST['migration_final_cutover']),
+                'source_stopped' => !empty($_POST['migration_source_stopped']),
+                'source_backend_confirm' => !empty($_POST['migration_source_backend_confirm']),
+                'user_source' => $_POST['migration_user_source'] ?? 'auto',
             ]);
             FotoApp\flash('success', 'Migrationseinstellungen gespeichert.');
+        } elseif (($_POST['action'] ?? '') === 'local-import') {
+            if (empty($_POST['local_import_confirm'])) {
+                throw new \RuntimeException('Bitte das Ersetzen der Zieldaten bestaetigen.');
+            }
+            FotoApp\LocalImportRequest::enqueue(FotoApp\APP_STORAGE);
+            FotoApp\flash('success', 'Lokale Uebernahme beauftragt. Sie werden danach abgemeldet.');
         } elseif (($_POST['action'] ?? '') === 'test') {
             $migration = FotoApp\MigrationConfig::load();
             if (empty($migration['host']) || empty($migration['password'])) {
@@ -747,7 +774,7 @@ if ($route === 'admin.migration' && $method === 'GET') {
     $auth->requireAdmin();
     $migrationConfig = FotoApp\MigrationConfig::load();
     $migrationStatuses = [];
-    foreach (['test' => 'migration-test-status.json', 'full' => 'migration-status.json'] as $type => $file) {
+    foreach (['local' => 'migration-local-import-status.json', 'test' => 'migration-test-status.json', 'full' => 'migration-status.json'] as $type => $file) {
         $path = FotoApp\APP_DATA . '/' . $file;
         if (is_file($path)) {
             $status = json_decode((string)file_get_contents($path), true);

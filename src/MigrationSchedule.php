@@ -57,4 +57,15 @@ final class MigrationSchedule
         }
         return null;
     }
+
+    public static function finalStartAllowed(array $config, DateTimeImmutable $now): bool
+    {
+        $schedule = self::settings($config);
+        if ($schedule['schedule_type'] !== 'once') {
+            return false;
+        }
+        $planned = self::dateTime($schedule['schedule_date'], $schedule['schedule_time']);
+        $age = $now->getTimestamp() - $planned->getTimestamp();
+        return $age >= 0 && $age < 3600;
+    }
 }

@@ -14,6 +14,9 @@ RUN apt-get update \
 ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
 RUN sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf
 
+RUN mkdir -p /var/www/html/storage \
+    && chown www-data:www-data /var/www/html/storage
+
 COPY docker-php.ini /usr/local/etc/php/conf.d/fotoapp.ini
 COPY public/ /var/www/html/public/
 COPY src/ /var/www/html/src/

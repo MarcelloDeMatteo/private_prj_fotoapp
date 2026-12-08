@@ -54,6 +54,26 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 
+if (session_status() === PHP_SESSION_ACTIVE) {
+    $epochPath = APP_DATA . '/auth-epoch';
+    if (is_link($epochPath)) {
+        throw new \RuntimeException('Sitzungsmarkierung ist unsicher.');
+    }
+    $epoch = '';
+    if (is_file($epochPath)) {
+        $content = file_get_contents($epochPath);
+        if ($content === false || !preg_match('/^[a-f0-9]{64}$/D', $content)) {
+            throw new \RuntimeException('Sitzungsmarkierung ist ungueltig.');
+        }
+        $epoch = $content;
+    }
+    if (($_SESSION['auth_epoch'] ?? '') !== $epoch) {
+        unset($_SESSION['user_id'], $_SESSION['view_mode']);
+        session_regenerate_id(true);
+    }
+    $_SESSION['auth_epoch'] = $epoch;
+}
+
 if (session_status() === PHP_SESSION_ACTIVE && session_id() !== '') {
     setcookie(session_name(), session_id(), [
         'expires' => time() + $sessionLifetimeSeconds,

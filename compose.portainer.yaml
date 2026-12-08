@@ -1,0 +1,35 @@
+services:
+  fotoapp:
+    image: fotoapp:latest
+    ports:
+      - "${FOTOAPP_BIND_IP:-127.0.0.1}:${FOTOAPP_PORT:-8080}:80"
+    environment:
+      FOTOAPP_BASE_URL: ${FOTOAPP_BASE_URL:?FOTOAPP_BASE_URL muss gesetzt sein}
+      FOTOAPP_DB_DRIVER: mysql
+      FOTOAPP_SETUP_TOKEN: ${FOTOAPP_SETUP_TOKEN:?FOTOAPP_SETUP_TOKEN muss gesetzt sein}
+    volumes:
+      - fotoapp_storage:/var/www/html/storage
+    restart: unless-stopped
+
+  scheduler:
+    image: fotoapp:latest
+    entrypoint: ["php", "/var/www/html/bin/scheduler.php"]
+    user: "www-data"
+    environment:
+      FOTOAPP_DB_DRIVER: mysql
+    volumes:
+      - fotoapp_storage:/var/www/html/storage
+    restart: unless-stopped
+
+  migration-scheduler:
+    image: fotoapp:latest
+    entrypoint: ["php", "/var/www/html/bin/scheduler.php", "migration"]
+    user: "www-data"
+    environment:
+      FOTOAPP_DB_DRIVER: mysql
+    volumes:
+      - fotoapp_storage:/var/www/html/storage
+    restart: unless-stopped
+
+volumes:
+  fotoapp_storage:
