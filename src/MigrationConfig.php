@@ -52,6 +52,32 @@ final class MigrationConfig
             'final_cutover' => $final,
             'user_source' => $userSource,
         ] + $schedule;
+        self::write($config);
+    }
+
+    public static function saveConnection(array $input): void
+    {
+        $previous = self::load();
+        if (!empty($previous['enabled'])) {
+            throw new RuntimeException('Bitte zuerst die Zeitplanung deaktivieren, bevor die Verbindung separat geaendert wird.');
+        }
+        $connection = self::connection($input, true);
+        $changed = false;
+        foreach (['protocol', 'host', 'port', 'username'] as $name) {
+            if ((string)($previous[$name] ?? '') !== (string)$connection[$name]) {
+                $changed = true;
+            }
+        }
+        $config = array_replace($previous, $connection);
+        if ($changed) {
+            $config['storage_path'] = '';
+            $config['uploads_path'] = '';
+        }
+        self::write($config);
+    }
+
+    private static function write(array $config): void
+    {
         $path = APP_DATA . '/migration-config.json';
         $temporary = $path . '.' . bin2hex(random_bytes(6)) . '.tmp';
         try {
@@ -72,7 +98,7 @@ final class MigrationConfig
         }
     }
 
-    public static function connection(array $input): array
+    public static function connection(array $input, bool $allowMissingFingerprint = false): array
     {
         $previous = self::load();
         $protocol = (string)($input['protocol'] ?? '');
@@ -80,13 +106,20 @@ final class MigrationConfig
         $port = filter_var($input['port'] ?? null, FILTER_VALIDATE_INT);
         $username = trim((string)($input['username'] ?? ''));
         $password = (string)($input['password'] ?? '');
-        $password = $password === '' ? (string)($previous['password'] ?? '') : $password;
         $fingerprint = trim((string)($input['fingerprint'] ?? ''));
+        if ($password === '' && (string)($previous['password'] ?? '') !== '') {
+            foreach (['protocol' => $protocol, 'host' => $host, 'port' => $port, 'username' => $username] as $name => $value) {
+                if ((string)($previous[$name] ?? '') !== (string)$value) {
+                    throw new RuntimeException('Bei geaenderter Verbindung bitte das Passwort erneut eingeben.');
+                }
+            }
+            $password = (string)$previous['password'];
+        }
         if (!in_array($protocol, ['sftp', 'ftp'], true) || !preg_match('/^[A-Za-z0-9.-]+$/D', $host)
             || $port === false || $port === null || $port < 1 || $port > 65535 || $username === '' || $password === '') {
             throw new RuntimeException('Protokoll, Host, Port, Benutzer und Passwort sind erforderlich.');
         }
-        if ($protocol === 'sftp') {
+        if ($protocol === 'sftp' && !($allowMissingFingerprint && $fingerprint === '')) {
             $encoded = str_starts_with($fingerprint, 'SHA256:') ? substr($fingerprint, 7) : $fingerprint;
             $decoded = base64_decode($encoded, true);
             if ($decoded === false || strlen($decoded) !== 32) {

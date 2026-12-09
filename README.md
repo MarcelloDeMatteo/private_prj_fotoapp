@@ -223,6 +223,23 @@ und zum separaten Upload-Verzeichnis eintragen. Das Quell-`storage` muss
 `app.sqlite`, `data` und `manifests` enthalten. Für SFTP ist der SHA256-
 Fingerprint des Server-Hostschlüssels erforderlich; diesen auf einem
 vertrauenswürdigen zweiten Weg prüfen. FTP ist unverschlüsselt; SFTP bevorzugen.
+SFTP nutzt üblicherweise Port 22, FTP Port 21; abweichende Ports des Servers
+verwenden. Der Hostname muss **im Docker-Container** auflösbar und erreichbar
+sein, nicht nur auf dem Windows-Host. Bei VPN-/internen Namen kann eine
+Container-DNS- oder Netzwerk-Konfiguration nötig sein; alternativ eine
+bestätigte Server-IP verwenden. Der SFTP-Fingerprint bleibt auch bei Eingabe
+einer IP erforderlich.
+Mit **Verbindung speichern** lassen sich die Zugangsdaten unabhängig von den
+Quellpfaden speichern; sie werden nicht auf ihre Richtigkeit geprüft. Ein
+SFTP-Fingerprint darf zunächst fehlen, ist aber für jede Verbindung und
+Pfadauswahl erforderlich. Das Passwort wird nicht erneut angezeigt; beim
+Wechsel von Server, Protokoll, Port oder Benutzer muss es erneut eingegeben
+werden. Dabei werden zuvor gespeicherte Quellpfade zurückgesetzt. Eine aktive
+Zeitplanung muss vor dem separaten Speichern der Verbindung deaktiviert werden.
+Über **Verzeichnis auswählen** lassen sich die lesbaren Unterverzeichnisse
+des Quellservers öffnen und als Storage- oder Uploadpfad übernehmen. Anschließend
+**Migrationseinstellungen speichern** wählen, um beide Pfade dauerhaft zu
+speichern. Die Auswahl folgt keinen symbolischen Links.
 Mit **Verbindung prüfen und Pfade suchen** kann nach der bekannten Struktur
 `storage/app.sqlite`, `storage/data` und `storage/manifests` gesucht werden.
 Der Suchstart ist `/` oder ein zugängliches Verzeichnis auf dem Quellserver.

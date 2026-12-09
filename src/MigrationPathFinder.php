@@ -11,6 +11,23 @@ final class MigrationPathFinder
     {
     }
 
+    public function browse(string $path): array
+    {
+        $path = MigrationConfig::path($path);
+        $items = ($this->entries)($path);
+        $directories = [];
+        foreach ($items as $name => $item) {
+            $name = (string)$name;
+            if (($item['type'] ?? '') !== 'dir' || $name === '' || $name === '.' || $name === '..'
+                || str_contains($name, '/') || str_contains($name, '\\') || preg_match('/[\x00-\x1f]/', $name)) {
+                continue;
+            }
+            $directories[] = $name;
+        }
+        sort($directories, SORT_STRING);
+        return ['path' => $path, 'directories' => array_slice($directories, 0, 1000), 'limited' => count($directories) > 1000];
+    }
+
     public function find(string $root): array
     {
         $root = MigrationConfig::path($root);

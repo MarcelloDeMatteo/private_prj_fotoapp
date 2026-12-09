@@ -23,6 +23,19 @@ $finder = new MigrationPathFinder(static function (string $path) use ($tree, &$c
     }
     return $tree[$path];
 });
+$listing = $finder->browse('/');
+if ($listing !== ['path' => '/', 'directories' => ['app', 'other', 'vendor'], 'limited' => false]) {
+    throw new RuntimeException('Verzeichnisbrowser zeigt ungueltige Eintraege.');
+}
+try {
+    $finder->browse('/app/../other');
+    throw new LogicException('Verzeichnisbrowser akzeptiert Punktsegmente.');
+} catch (RuntimeException $error) {
+    if (!str_contains($error->getMessage(), 'Quellpfade')) {
+        throw $error;
+    }
+}
+$calls = [];
 $result = $finder->find('/');
 if (count($result['candidates']) !== 2 || $result['skipped'] !== 1 || $result['limited']
     || $result['candidates'][0] !== ['storage_path' => '/app/storage', 'uploads_path' => '/app/storage/uploads']

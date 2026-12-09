@@ -17,7 +17,6 @@ declare(strict_types=1);
         <h2 class="h5">Alten Server kopieren</h2>
         <form id="migrationForm" method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="row g-3">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
-            <input type="hidden" name="action" value="save">
             <div class="col-md-3">
                 <label class="form-label" for="migration_protocol">Protokoll</label>
                 <select class="form-select" id="migration_protocol" name="migration_protocol">
@@ -26,10 +25,11 @@ declare(strict_types=1);
                 </select>
             </div>
             <div class="col-md-5"><label class="form-label">Host</label><input class="form-control" name="migration_host" value="<?= htmlspecialchars((string)($migrationConfig['host'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
-            <div class="col-md-2"><label class="form-label">Port</label><input class="form-control" name="migration_port" type="number" min="1" max="65535" value="<?= (int)($migrationConfig['port'] ?? 22) ?>" required></div>
+            <div class="col-md-2"><label class="form-label">Port</label><input class="form-control" name="migration_port" type="number" min="1" max="65535" value="<?= (int)($migrationConfig['port'] ?? 22) ?>" required><div class="form-text">SFTP meist 22, FTP meist 21.</div></div>
             <div class="col-md-6"><label class="form-label">Benutzer</label><input class="form-control" name="migration_username" value="<?= htmlspecialchars((string)($migrationConfig['username'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
-            <div class="col-md-6"><label class="form-label">Passwort</label><input class="form-control" name="migration_password" type="password" autocomplete="new-password"><div class="form-text">Leer lassen, um ein gespeichertes Passwort beizubehalten.</div></div>
+            <div class="col-md-6"><label class="form-label">Passwort</label><input class="form-control" name="migration_password" type="password" autocomplete="new-password"><div class="form-text"><?= (string)($migrationConfig['password'] ?? '') !== '' ? 'Ein Passwort ist gespeichert. Leer lassen, um es beizubehalten.' : 'Noch kein Passwort gespeichert.' ?> Bei einem anderen Host oder Benutzer erneut eingeben.</div></div>
             <div class="col-12"><label class="form-label">SFTP-Hostschlüssel-Fingerprint (SHA256)</label><input class="form-control" name="migration_fingerprint" value="<?= htmlspecialchars((string)($migrationConfig['fingerprint'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"><div class="form-text">Für SFTP erforderlich. Fingerprint über einen vertrauenswürdigen zweiten Weg vom Serveradministrator beziehen. FTP überträgt Zugangsdaten unverschlüsselt.</div></div>
+            <div class="col-12"><button class="btn btn-outline-primary" type="submit" name="action" value="save-connection" formnovalidate>Verbindung speichern</button><div class="form-text">Speichert nur die Verbindung, auch ohne Pfade. Das Passwort wird im Klartext mit eingeschränkten Dateirechten auf dem Server gespeichert. Beim Wechsel des Servers werden gespeicherte Pfade zurückgesetzt.</div></div>
             <div class="col-md-8"><label class="form-label" for="migration_search_root">Suchstart auf dem Quellserver</label><input class="form-control" id="migration_search_root" name="migration_search_root" value="/" placeholder="/"><div class="form-text">Die Prüfung durchsucht höchstens 100 Verzeichnisse bis zwei Ebenen unter diesem Pfad. Bei Bedarf einen engeren Startpfad angeben.</div></div>
             <div class="col-md-4 d-flex align-items-center"><button type="button" class="btn btn-outline-primary" id="detectPaths">Verbindung prüfen und Pfade suchen</button></div>
             <div class="col-12" id="pathDetection" aria-live="polite"></div>
@@ -38,8 +38,18 @@ declare(strict_types=1);
                 <select class="form-select" id="pathCandidate"></select>
                 <button type="button" class="btn btn-outline-primary mt-2" id="usePaths">Auswahl übernehmen</button>
             </div>
-            <div class="col-12"><label class="form-label">Absoluter Quellpfad zum storage-Verzeichnis</label><input class="form-control" name="migration_storage_path" value="<?= htmlspecialchars((string)($migrationConfig['storage_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zur/app/storage" required></div>
-            <div class="col-12"><label class="form-label">Absoluter Quellpfad zu den Uploads</label><input class="form-control" name="migration_uploads_path" value="<?= htmlspecialchars((string)($migrationConfig['uploads_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zu/uploads" required></div>
+            <div class="col-12"><label class="form-label">Absoluter Quellpfad zum storage-Verzeichnis</label><div class="input-group"><input class="form-control" name="migration_storage_path" value="<?= htmlspecialchars((string)($migrationConfig['storage_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zur/app/storage" required><button type="button" class="btn btn-outline-primary" data-browse-target="migration_storage_path">Verzeichnis auswählen</button></div></div>
+            <div class="col-12"><label class="form-label">Absoluter Quellpfad zu den Uploads</label><div class="input-group"><input class="form-control" name="migration_uploads_path" value="<?= htmlspecialchars((string)($migrationConfig['uploads_path'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="/pfad/zu/uploads" required><button type="button" class="btn btn-outline-primary" data-browse-target="migration_uploads_path">Verzeichnis auswählen</button></div></div>
+            <div class="col-12" id="directoryBrowser" hidden>
+                <div class="border rounded p-3">
+                    <strong id="directoryTarget"></strong>
+                    <div class="my-2">Aktuelles Verzeichnis: <code id="directoryPath"></code></div>
+                    <div id="directoryMessage" class="form-text" aria-live="polite"></div>
+                    <div id="directoryList" class="list-group my-2" aria-label="Unterverzeichnisse"></div>
+                    <button type="button" class="btn btn-primary" id="useDirectory" disabled>Dieses Verzeichnis übernehmen</button>
+                    <button type="button" class="btn btn-outline-secondary" id="closeDirectory">Schließen</button>
+                </div>
+            </div>
             <div class="col-md-6"><label class="form-label" for="migration_user_source">Benutzerquelle der alten App</label>
                 <select class="form-select" id="migration_user_source" name="migration_user_source">
                     <option value="auto" <?= ($migrationConfig['user_source'] ?? 'auto') === 'auto' ? 'selected' : '' ?>>Automatisch prüfen</option>
@@ -63,17 +73,100 @@ declare(strict_types=1);
                 var choices = document.getElementById('pathChoices');
                 var select = document.getElementById('pathCandidate');
                 var candidates = [];
+                var browser = document.getElementById('directoryBrowser');
+                var directoryPath = document.getElementById('directoryPath');
+                var directoryList = document.getElementById('directoryList');
+                var directoryMessage = document.getElementById('directoryMessage');
+                var useDirectory = document.getElementById('useDirectory');
+                var browseTarget = '';
+                var browseVersion = 0;
                 var sourceFields = ['migration_protocol', 'migration_host', 'migration_port', 'migration_username', 'migration_password', 'migration_fingerprint', 'migration_search_root'];
+                var previousProtocol = form.elements.migration_protocol.value;
+                form.elements.migration_protocol.addEventListener('change', function () {
+                    var port = form.elements.migration_port;
+                    var previousDefault = previousProtocol === 'sftp' ? '22' : '21';
+                    if (port.value === previousDefault) {
+                        port.value = this.value === 'sftp' ? '22' : '21';
+                    }
+                    previousProtocol = this.value;
+                });
                 function sourceSignature() {
                     return JSON.stringify(sourceFields.map(function (name) { return form.elements[name].value; }));
                 }
+                function invalidateChoices() {
+                    choices.hidden = true;
+                    browser.hidden = true;
+                    browseVersion++;
+                }
                 sourceFields.forEach(function (name) {
-                    form.elements[name].addEventListener('input', function () {
-                        choices.hidden = true;
+                    form.elements[name].addEventListener('input', invalidateChoices);
+                    form.elements[name].addEventListener('change', invalidateChoices);
+                });
+                function jsonResponse(response) {
+                    return response.json().catch(function () {
+                        throw new Error('Ungültige Serverantwort (HTTP ' + response.status + '). Bitte Server-Logs prüfen und erneut anmelden.');
+                    }).then(function (data) {
+                        if (!response.ok) throw new Error(data.error || 'Anfrage fehlgeschlagen.');
+                        return data;
                     });
-                    form.elements[name].addEventListener('change', function () {
-                        choices.hidden = true;
+                }
+                function browse(path) {
+                    var version = ++browseVersion;
+                    var source = sourceSignature();
+                    var body = new FormData(form);
+                    body.set('migration_browse_path', path);
+                    useDirectory.disabled = true;
+                    directoryList.replaceChildren();
+                    directoryMessage.textContent = 'Verzeichnis wird gelesen …';
+                    fetch(<?= json_encode(FotoApp\route_url('admin.migration.browse'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>, {
+                        method: 'POST', body: body, headers: { 'Accept': 'application/json' }
+                    }).then(jsonResponse).then(function (data) {
+                        if (version !== browseVersion || source !== sourceSignature()) return;
+                        directoryPath.textContent = data.path;
+                        directoryMessage.textContent = data.limited
+                            ? 'Es werden nur die ersten 1000 Verzeichnisse angezeigt.'
+                            : (data.directories.length ? 'Ein Verzeichnis öffnen oder das aktuelle übernehmen.' : 'Keine Unterverzeichnisse vorhanden.');
+                        if (data.path !== '/') {
+                            var parent = document.createElement('button');
+                            parent.type = 'button';
+                            parent.className = 'list-group-item list-group-item-action';
+                            parent.textContent = '↑ Übergeordnetes Verzeichnis';
+                            parent.addEventListener('click', function () {
+                                browse(data.path.substring(0, data.path.lastIndexOf('/')) || '/');
+                            });
+                            directoryList.appendChild(parent);
+                        }
+                        data.directories.forEach(function (name) {
+                            var button = document.createElement('button');
+                            button.type = 'button';
+                            button.className = 'list-group-item list-group-item-action';
+                            button.textContent = '📁 ' + name;
+                            button.addEventListener('click', function () {
+                                browse((data.path === '/' ? '' : data.path) + '/' + name);
+                            });
+                            directoryList.appendChild(button);
+                        });
+                        useDirectory.disabled = false;
+                    }).catch(function (error) {
+                        if (version === browseVersion) directoryMessage.textContent = 'Verzeichnis konnte nicht gelesen werden: ' + error.message;
                     });
+                }
+                form.querySelectorAll('[data-browse-target]').forEach(function (button) {
+                    button.addEventListener('click', function () {
+                        browseTarget = button.dataset.browseTarget;
+                        document.getElementById('directoryTarget').textContent = browseTarget === 'migration_storage_path' ? 'Storage-Verzeichnis auswählen' : 'Upload-Verzeichnis auswählen';
+                        browser.hidden = false;
+                        browse(form.elements[browseTarget].value || form.elements.migration_search_root.value || '/');
+                    });
+                });
+                useDirectory.addEventListener('click', function () {
+                    form.elements[browseTarget].value = directoryPath.textContent;
+                    browser.hidden = true;
+                    browseVersion++;
+                });
+                document.getElementById('closeDirectory').addEventListener('click', function () {
+                    browser.hidden = true;
+                    browseVersion++;
                 });
                 detect.addEventListener('click', function () {
                     var source = sourceSignature();
@@ -84,12 +177,7 @@ declare(strict_types=1);
                         method: 'POST',
                         body: new FormData(form),
                         headers: { 'Accept': 'application/json' }
-                    }).then(function (response) {
-                        return response.json().then(function (data) {
-                            if (!response.ok) throw new Error(data.error || 'Pfadprüfung fehlgeschlagen.');
-                            return data;
-                        });
-                    }).then(function (data) {
+                    }).then(jsonResponse).then(function (data) {
                         if (source !== sourceSignature()) {
                             message.textContent = 'Verbindungseinstellungen wurden geändert. Bitte erneut suchen.';
                             return;
@@ -146,7 +234,7 @@ declare(strict_types=1);
                 <div class="form-check"><input class="form-check-input" type="checkbox" name="migration_source_backend_confirm" id="migration_source_backend_confirm" value="1"><label class="form-check-label" for="migration_source_backend_confirm">Ich habe geprüft: Die alte App verwendet SQLite oder users.json und nicht MySQL.</label></div>
                 <div class="form-text">Die Übernahme ersetzt Benutzer, Aufträge, Fotos und Einstellungen des Ziels nach einer Sicherung. Sie prüft jede Datei erneut und deaktiviert die Foto-Aufbewahrung. Ein um mehr als eine Stunde verpasster Termin wird nicht automatisch übernommen. Bestehende Sitzungen werden beendet.</div>
             </div>
-            <div class="col-12"><button class="btn btn-primary">Migrationseinstellungen speichern</button></div>
+            <div class="col-12"><button class="btn btn-primary" type="submit" name="action" value="save">Migrationseinstellungen speichern</button></div>
         </form>
         <form method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="mt-4">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">

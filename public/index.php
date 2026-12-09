@@ -693,7 +693,7 @@ if ($route === 'admin.categories') {
     return;
 }
 
-if ($route === 'admin.migration.detect' && $method === 'POST') {
+if (in_array($route, ['admin.migration.detect', 'admin.migration.browse'], true) && $method === 'POST') {
     $auth->requireAdmin();
     FotoApp\verify_csrf();
     header('Content-Type: application/json; charset=utf-8');
@@ -711,7 +711,10 @@ if ($route === 'admin.migration.detect' && $method === 'POST') {
         $password = $connection['password'];
         $source = new FotoApp\MigrationSource($connection);
         $finder = new FotoApp\MigrationPathFinder([$source, 'entries']);
-        echo json_encode($finder->find((string)($_POST['migration_search_root'] ?? '/')), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $result = $route === 'admin.migration.detect'
+            ? $finder->find((string)($_POST['migration_search_root'] ?? '/'))
+            : $finder->browse((string)($_POST['migration_browse_path'] ?? '/'));
+        echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     } catch (Throwable $error) {
         $message = $password === '' ? $error->getMessage() : str_replace($password, '[redacted]', $error->getMessage());
         error_log('Migrationspfade: ' . $message);
@@ -725,7 +728,17 @@ if ($route === 'admin.migration' && $method === 'POST') {
     $auth->requireAdmin();
     FotoApp\verify_csrf();
     try {
-        if (($_POST['action'] ?? '') === 'save') {
+        if (($_POST['action'] ?? '') === 'save-connection') {
+            FotoApp\MigrationConfig::saveConnection([
+                'protocol' => $_POST['migration_protocol'] ?? '',
+                'host' => $_POST['migration_host'] ?? '',
+                'port' => $_POST['migration_port'] ?? '',
+                'username' => $_POST['migration_username'] ?? '',
+                'password' => $_POST['migration_password'] ?? '',
+                'fingerprint' => $_POST['migration_fingerprint'] ?? '',
+            ]);
+            FotoApp\flash('success', 'Verbindung gespeichert. Bitte Quellpfade pruefen; fuer SFTP ist vor der Verbindung ein Fingerprint erforderlich.');
+        } elseif (($_POST['action'] ?? '') === 'save') {
             FotoApp\MigrationConfig::save([
                 'enabled' => !empty($_POST['migration_enabled']),
                 'protocol' => $_POST['migration_protocol'] ?? '',
@@ -753,8 +766,9 @@ if ($route === 'admin.migration' && $method === 'POST') {
             FotoApp\flash('success', 'Lokale Uebernahme beauftragt. Sie werden danach abgemeldet.');
         } elseif (($_POST['action'] ?? '') === 'test') {
             $migration = FotoApp\MigrationConfig::load();
-            if (empty($migration['host']) || empty($migration['password'])) {
-                throw new \RuntimeException('Bitte zuerst die Migrationseinstellungen speichern.');
+            if (empty($migration['host']) || empty($migration['password'])
+                || empty($migration['storage_path']) || empty($migration['uploads_path'])) {
+                throw new \RuntimeException('Bitte zuerst Verbindung und beide Quellpfade in den Migrationseinstellungen speichern.');
             }
             if (file_put_contents(FotoApp\APP_DATA . '/migration-test.request', date('c'), LOCK_EX) === false) {
                 throw new \RuntimeException('Testauftrag konnte nicht gespeichert werden.');
