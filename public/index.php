@@ -840,11 +840,17 @@ if ($route === 'admin.settings') {
                 FotoApp\flash('danger', 'Die Aufbewahrungsdauer muss zwischen 1 und 36500 Tagen liegen.');
                 FotoApp\redirect('admin.settings&tab=retention');
             }
+            try {
+                $retentionTime = FotoApp\RetentionSchedule::time(['time' => $_POST['retention_time'] ?? null]);
+            } catch (RuntimeException $error) {
+                FotoApp\flash('danger', $error->getMessage());
+                FotoApp\redirect('admin.settings&tab=retention');
+            }
             if ($retentionEnabled && (getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') !== 'mysql') {
                 FotoApp\flash('danger', 'Die automatische Löschung benötigt die MySQL-Datenbank.');
                 FotoApp\redirect('admin.settings&tab=retention');
             }
-            $config['retention'] = ['enabled' => $retentionEnabled, 'days' => $retentionDays];
+            $config['retention'] = ['enabled' => $retentionEnabled, 'days' => $retentionDays, 'time' => $retentionTime];
             FotoApp\save_settings($config);
             FotoApp\flash('success', 'Einstellungen gespeichert.');
             FotoApp\redirect('admin.settings&tab=retention');

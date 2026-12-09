@@ -65,6 +65,7 @@ final class Config
             'retention' => [
                 'enabled' => false,
                 'days' => 200,
+                'time' => '03:00',
             ],
             'remote' => [
                 'host' => '',

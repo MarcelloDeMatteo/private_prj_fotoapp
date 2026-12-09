@@ -38,14 +38,18 @@ declare(strict_types=1);
                     <label class="form-label" for="retention_days">Fotos aufbewahren (Tage)</label>
                     <input class="form-control" id="retention_days" name="retention_days" type="number" min="1" max="36500" required value="<?= (int)($config['retention']['days'] ?? 200) ?>">
                 </div>
-                <div class="col-12 col-md-8 d-flex align-items-end">
+                <div class="col-12 col-md-4">
+                    <label class="form-label" for="retention_time">Uhrzeit (Europe/Zurich)</label>
+                    <input class="form-control" id="retention_time" name="retention_time" type="time" required value="<?= htmlspecialchars((string)($config['retention']['time'] ?? '03:00'), ENT_QUOTES, 'UTF-8') ?>">
+                </div>
+                <div class="col-12 col-md-4 d-flex align-items-end">
                     <div class="form-check mb-2">
                         <input class="form-check-input" type="checkbox" name="retention_enabled" id="retention_enabled" value="1" <?= !empty($config['retention']['enabled']) ? 'checked' : '' ?>>
                         <label class="form-check-label" for="retention_enabled">Alte Fotos täglich automatisch löschen</label>
                     </div>
                 </div>
                 <div class="col-12">
-                    <div class="form-text">Deaktiviert bis zur ausdrücklichen Aktivierung. Täglicher Lauf um 03:00 Uhr (Europe/Zurich); Auftragsdaten bleiben erhalten. Nur lokale Fotos mit bekanntem Erstellungsdatum werden gelöscht. Benötigt MySQL und den Docker-Scheduler.</div>
+                    <div class="form-text">Deaktiviert bis zur ausdrücklichen Aktivierung. Täglicher Lauf zur eingestellten Schweizer Uhrzeit; verpasste Läufe werden nicht nachgeholt. Auftragsdaten bleiben erhalten. Nur lokale Fotos mit bekanntem Erstellungsdatum werden gelöscht. Benötigt MySQL und den Docker-Scheduler.</div>
                     <?php if ($retentionStatus !== null): ?>
                         <div class="form-text">Letzter Lauf: <?= htmlspecialchars((string)($retentionStatus['date'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?> –
                             <?= htmlspecialchars((string)($retentionStatus['state'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?>

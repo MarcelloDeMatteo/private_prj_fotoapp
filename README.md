@@ -346,9 +346,10 @@ dieses Zustands ist nicht implementiert.
 
 Die automatische Löschung ist standardmäßig deaktiviert und lässt sich in den
 Admin-Einstellungen aktivieren und auf 200 Tage oder einen anderen Zeitraum
-einstellen. Sie benötigt MySQL und den Docker-Service `scheduler`. Dieser startet
-den Lauf täglich um 03:00 Uhr Schweizer Zeit; wenn er zu diesem Zeitpunkt nicht
-läuft, erfolgt der nächste Versuch am folgenden Tag.
+einstellen. Auch die tägliche Uhrzeit lässt sich dort einstellen (Standard:
+03:00 Uhr Schweizer Zeit). Sie benötigt MySQL und den Docker-Service `scheduler`.
+Wenn dieser zum eingestellten Zeitpunkt nicht läuft, erfolgt der nächste Versuch
+am folgenden Tag.
 
 Gelöscht werden nur lokale Fotos, deren Erstellungsdatum älter als die Frist ist.
 Auftragsdaten bleiben erhalten. Dateien ohne gültiges Datum oder mit jüngeren

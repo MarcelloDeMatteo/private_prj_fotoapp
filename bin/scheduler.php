@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 date_default_timezone_set('Europe/Zurich');
 require __DIR__ . '/../src/helpers.php';
+require __DIR__ . '/../src/Config.php';
 require __DIR__ . '/../src/MigrationConfig.php';
 require __DIR__ . '/../src/MigrationSchedule.php';
+require __DIR__ . '/../src/RetentionSchedule.php';
 $mode = $argv[1] ?? 'retention';
 if (!in_array($mode, ['retention', 'migration'], true)) {
     fwrite(STDERR, "Unbekannter Scheduler-Modus.\n");
@@ -30,7 +32,18 @@ while (true) {
             $scheduled = false;
         }
     } else {
-        $scheduled = date('H:i') === '03:00' && $lastAttempt !== $today;
+        try {
+            $config = \FotoApp\Config::load();
+            if (!is_array($config['retention'])) {
+                throw new RuntimeException('Aufbewahrungseinstellungen sind ungueltig.');
+            }
+            $scheduled = \FotoApp\RetentionSchedule::due($config['retention'], new DateTimeImmutable('now'))
+                && $lastAttempt !== $today;
+        } catch (RuntimeException $error) {
+            error_log('Aufbewahrungszeitplan ungueltig: ' . $error->getMessage());
+            sleep(20);
+            continue;
+        }
     }
     if ($localRequested || $testRequested || $scheduled) {
         $script = $mode === 'migration' ? 'migrate.php' : 'retention.php';
