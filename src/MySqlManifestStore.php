@@ -10,6 +10,7 @@ use RuntimeException;
 final class MySqlManifestStore
 {
     private ?PDOStatement $saveStatement = null;
+    private ?PDOStatement $insertStatement = null;
 
     public function __construct(private PDO $pdo)
     {
@@ -17,18 +18,36 @@ final class MySqlManifestStore
 
     public function save(array $manifest): void
     {
+        $this->persist($manifest, true);
+    }
+
+    public function insert(array $manifest): void
+    {
+        $this->persist($manifest, false);
+    }
+
+    private function persist(array $manifest, bool $overwrite): void
+    {
         $id = (string)($manifest['manifest_id'] ?? '');
         if ($id === '' || !isset($manifest['photos']) || !is_array($manifest['photos'])) {
             throw new RuntimeException('Ungueltiges Manifest.');
         }
-        if ($this->saveStatement === null) {
-            $this->saveStatement = $this->pdo->prepare(
+        $statement = $overwrite ? $this->saveStatement : $this->insertStatement;
+        if ($statement === null) {
+            $sql =
                 'INSERT INTO manifests (manifest_id, order_number, category_code, category_label, username, user_id, created_at, updated_at, sort_timestamp, search_blob, photos_count, payload)
-                 VALUES (:manifest_id, :order_number, :category_code, :category_label, :username, :user_id, :created_at, :updated_at, :sort_timestamp, :search_blob, :photos_count, :payload)
-                 ON DUPLICATE KEY UPDATE order_number=VALUES(order_number), category_code=VALUES(category_code), category_label=VALUES(category_label), username=VALUES(username), user_id=VALUES(user_id), created_at=VALUES(created_at), updated_at=VALUES(updated_at), sort_timestamp=VALUES(sort_timestamp), search_blob=VALUES(search_blob), photos_count=VALUES(photos_count), payload=VALUES(payload)'
-            );
+                 VALUES (:manifest_id, :order_number, :category_code, :category_label, :username, :user_id, :created_at, :updated_at, :sort_timestamp, :search_blob, :photos_count, :payload)';
+            if ($overwrite) {
+                $sql .= ' ON DUPLICATE KEY UPDATE order_number=VALUES(order_number), category_code=VALUES(category_code), category_label=VALUES(category_label), username=VALUES(username), user_id=VALUES(user_id), created_at=VALUES(created_at), updated_at=VALUES(updated_at), sort_timestamp=VALUES(sort_timestamp), search_blob=VALUES(search_blob), photos_count=VALUES(photos_count), payload=VALUES(payload)';
+            }
+            $statement = $this->pdo->prepare($sql);
+            if ($overwrite) {
+                $this->saveStatement = $statement;
+            } else {
+                $this->insertStatement = $statement;
+            }
         }
-        $this->saveStatement->execute([
+        $statement->execute([
             'manifest_id' => $id,
             'order_number' => (string)($manifest['order_number'] ?? ''),
             'category_code' => (string)($manifest['category_code'] ?? ''),

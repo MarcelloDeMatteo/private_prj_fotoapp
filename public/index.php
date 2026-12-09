@@ -763,13 +763,32 @@ if ($route === 'admin.migration' && $method === 'POST') {
             FotoApp\LocalImportRequest::enqueue(FotoApp\APP_STORAGE);
             FotoApp\flash('success', 'Lokale Uebernahme beauftragt. Sie werden danach abgemeldet.');
         } elseif (($_POST['action'] ?? '') === 'test') {
+            if (empty($_POST['test_import_confirm'])) {
+                throw new \RuntimeException('Bitte die Uebernahme der Testauftraege in die laufende App bestaetigen.');
+            }
             $migration = FotoApp\MigrationConfig::load();
             if (empty($migration['host']) || empty($migration['password'])
                 || empty($migration['storage_path']) || empty($migration['uploads_path'])) {
                 throw new \RuntimeException('Bitte zuerst Verbindung und beide Quellpfade in den Migrationseinstellungen speichern.');
             }
-            if (file_put_contents(FotoApp\APP_DATA . '/migration-test.request', date('c'), LOCK_EX) === false) {
-                throw new \RuntimeException('Testauftrag konnte nicht gespeichert werden.');
+            $lockPath = FotoApp\APP_DATA . '/migration.lock';
+            $request = FotoApp\APP_DATA . '/migration-test.request';
+            if (is_link($lockPath) || is_link($request)) {
+                throw new \RuntimeException('Unsicherer Pfad fuer den Testauftrag.');
+            }
+            $migrationLock = fopen($lockPath, 'c');
+            if ($migrationLock === false || !flock($migrationLock, LOCK_EX | LOCK_NB)) {
+                throw new \RuntimeException('Eine Migration laeuft bereits.');
+            }
+            try {
+                if (file_exists($request) || is_link($request)) {
+                    throw new \RuntimeException('Ein Testauftrag besteht bereits.');
+                }
+                if (file_put_contents($request, date('c'), LOCK_EX) === false) {
+                    throw new \RuntimeException('Testauftrag konnte nicht gespeichert werden.');
+                }
+            } finally {
+                fclose($migrationLock);
             }
             FotoApp\flash('success', 'Testmigration beauftragt. Der Status erscheint nach kurzer Zeit hier.');
         } else {

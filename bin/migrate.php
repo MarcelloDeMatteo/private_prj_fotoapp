@@ -8,6 +8,7 @@ use FotoApp\MigrationVerifier;
 use FotoApp\MigrationPreflight;
 use FotoApp\MigrationApply;
 use FotoApp\MigrationPackage;
+use FotoApp\MigrationTest;
 use FotoApp\MySqlConnection;
 
 require __DIR__ . '/../vendor/autoload.php';
@@ -20,6 +21,7 @@ require __DIR__ . '/../src/MigrationVerifier.php';
 require __DIR__ . '/../src/MigrationPreflight.php';
 require __DIR__ . '/../src/MigrationApply.php';
 require __DIR__ . '/../src/MigrationPackage.php';
+require __DIR__ . '/../src/MigrationTest.php';
 require __DIR__ . '/../src/MaintenanceGate.php';
 require __DIR__ . '/../src/MySqlConnection.php';
 require __DIR__ . '/../src/MySqlManifestStore.php';
@@ -141,10 +143,41 @@ try {
         throw new RuntimeException('Migrationsverzeichnis konnte nicht sicher erstellt werden.');
     }
     $source = new MigrationSource($config);
+    if ($test) {
+        if ((getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') !== 'mysql') {
+            throw new RuntimeException('Die Testuebernahme benoetigt MySQL.');
+        }
+        $lastProgress = 0;
+        $runner = new MigrationTest([$source, 'entries'], [$source, 'stat'], [$source, 'download'],
+            static function (array $event) use (&$status, &$lastProgress, $statusPath): void {
+                $changedPhase = ($status['phase'] ?? '') !== $event['phase'];
+                if ($changedPhase || time() - $lastProgress >= 5) {
+                    $status['phase'] = $event['phase'];
+                    if (isset($event['result'])) {
+                        $status['result'] = $event['result'];
+                    }
+                    if (isset($event['scanned'], $event['scan_total'])) {
+                        $status['scanned'] = $event['scanned'];
+                        $status['scan_total'] = $event['scan_total'];
+                    }
+                    $status['updated_at'] = date('c');
+                    migrationStatus($statusPath, $status);
+                    $lastProgress = time();
+                }
+            }, FotoApp\APP_STORAGE, MySqlConnection::connect());
+        $result = $runner->run($config);
+        $status['state'] = 'completed';
+        $status['finished_at'] = date('c');
+        $status['result'] = $result;
+        $status['notice'] = 'Testauftraege uebernommen; keine vollstaendige Migration und keine Abschaltfreigabe.';
+        migrationStatus($statusPath, $status);
+        echo json_encode($status, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+        return;
+    }
     $status['phase'] = 'counting';
     $status['updated_at'] = date('c');
     migrationStatus($statusPath, $status);
-    $stage = $base . ($test ? '/test' : ($final ? '/final-' . bin2hex(random_bytes(8)) : '/full'));
+    $stage = $base . ($final ? '/final-' . bin2hex(random_bytes(8)) : '/full');
     $lastProgress = 0;
     $total = null;
     $copy = new MigrationCopy($source, $stage, static function (array $result) use (&$status, &$lastProgress, &$total, $statusPath): void {

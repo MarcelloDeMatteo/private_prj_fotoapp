@@ -251,15 +251,29 @@ Die Migrationseinstellungen enthalten das Passwort im Klartext und werden
 lokal in der ignorierten Datei `storage/data/migration-config.json` mit
 eingeschränkten Dateirechten gespeichert. Den Host und dessen Backups schützen.
 
-Nach dem Speichern startet **Testmigration starten** einen Hintergrundauftrag:
-Er kopiert die SQLite-Datei und jeweils höchstens drei Dateien aus `data`,
-`manifests` und den Uploads nach `storage/migration/test`. Der Status oben auf
-der Servermigrationsseite aktualisiert sich automatisch und zeigt Warteschlange,
-Fortschritt, Ergebnis und Fehler. Die Testkopie
-verändert weder die aktive App noch den Quellserver.
-Der Prozentbalken zeigt während der Kopie den geschätzten Anteil der bei einer
-zusätzlichen Verzeichniszählung gefundenen Dateien; Änderungen der Quelle können
-die Schätzung beeinflussen. Bei einer finalen Übernahme folgen nach der Kopie
+Nach dem Speichern die Übernahme bestätigen und **Testmigration starten** wählen.
+Der Hintergrundauftrag
+Er wählt zehn unterschiedliche Gruppen aus Auftragsnummer und Benutzer aus,
+kopiert sämtliche zugehörigen Erfassungen und Bilder und übernimmt sie in die
+aktive MySQL-App. Dafür werden alle Quellmanifeste gelesen, damit auch spätere
+Erfassungen derselben Gruppen berücksichtigt werden. Das kann bei vielen
+Dateien dauern. Es werden nur die ausgewählten Bilder übertragen. Die Quelle
+wird nicht verändert; eine aktive Quelle ist jedoch kein konsistenter Snapshot.
+Bei weniger als zehn Gruppen, fehlenden Bildern, abweichenden Benutzern oder
+bereits vorhandenen Auftragsgruppen bzw. Bildern bricht der Test mit einer
+Fehlermeldung ab, statt Daten zu überschreiben. Die Auftragsbenutzer müssen im
+Ziel mit gleicher ID und gleichem Benutzernamen bereits vorhanden sein;
+Benutzer und Einstellungen werden durch den Test nicht verändert.
+Die übernommenen Testaufträge sind in der Suche sichtbar und können dort
+gelöscht werden. Eine Gruppenlöschung entfernt alle Erfassungen der Gruppe.
+Die Test-Zwischenkopien liegen in separaten `storage/migration/test-*`-Ordnern
+und werden nicht automatisch gelöscht.
+Der Status oben auf der Servermigrationsseite zeigt Warteschlange, Auswahl,
+Kopie, Übernahme, Ergebnis und Fehler.
+Beim Test zeigt der Prozentbalken zunächst den Anteil der gelesenen Manifeste
+und danach den Fortschritt beim Kopieren der ausgewählten Bilder und Daten.
+Beim vollständigen Kopierlauf wird die Zahl der Dateien vorab gezählt;
+Änderungen der Quelle können diese Schätzung beeinflussen. Bei einer finalen Übernahme folgen nach der Kopie
 noch Inhaltsprüfung und Datenübernahme. Erst der Status **Abgeschlossen**
 zeigt 100 % für den gesamten Lauf.
 Der Bericht liegt in `storage/data/migration-test-status.json`; zusätzliche

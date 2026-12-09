@@ -4,7 +4,7 @@ declare(strict_types=1);
 <div class="card">
     <div class="card-body p-4">
         <h1 class="h4 mb-3">Servermigration</h1>
-        <p class="text-secondary">Quellserver eintragen und speichern, danach Testmigration starten. Ohne ausdrückliche Auswahl der finalen Übernahme bleiben Kopien getrennt von der laufenden App.</p>
+        <p class="text-secondary">Quellserver eintragen und speichern, danach Testmigration starten. Die Testmigration übernimmt zehn Auftragsgruppen in die laufende App; ein reiner Kopierlauf bleibt getrennt.</p>
         <div class="border rounded p-3 mb-4" aria-live="polite">
             <h2 class="h5">Migrationsstatus</h2>
             <div id="migrationStatus">
@@ -24,7 +24,7 @@ declare(strict_types=1);
                 <?php endif; ?>
             </div>
             <div id="migrationStatusError" class="text-danger small"></div>
-            <div class="form-text">Die Anzeige aktualisiert sich automatisch. Eine Testmigration kopiert nur wenige Dateien und übernimmt keine Daten in die App.</div>
+            <div class="form-text">Die Anzeige aktualisiert sich automatisch. Die Testmigration übernimmt zehn Auftragsgruppen mit allen zugehörigen Bildern, ohne bestehende Daten zu überschreiben.</div>
         </div>
         <script>
         document.addEventListener('DOMContentLoaded', function () {
@@ -32,7 +32,7 @@ declare(strict_types=1);
             var errorMessage = document.getElementById('migrationStatusError');
             var labels = { test: 'Testmigration', full: 'Zeitgesteuerter Lauf', local: 'Lokale Übernahme' };
             var states = { queued: 'Wartet auf Scheduler', running: 'Läuft', completed: 'Abgeschlossen', failed: 'Fehlgeschlagen', invalid: 'Status ungültig' };
-            var phases = { connecting: 'Verbindung wird aufgebaut', counting: 'Dateien werden gezählt', copying: 'Dateien werden kopiert', verifying: 'Daten werden geprüft', importing: 'Daten werden übernommen' };
+            var phases = { connecting: 'Verbindung wird aufgebaut', selecting: 'Aufträge werden ausgewählt', counting: 'Dateien werden gezählt', copying: 'Dateien werden kopiert', verifying: 'Daten werden geprüft', importing: 'Daten werden übernommen' };
             function timeText(value) {
                 var date = new Date(value);
                 return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('de-CH');
@@ -61,6 +61,12 @@ declare(strict_types=1);
                     if (status.phase === 'counting' && status.result && typeof status.result.counted === 'number') {
                         parts.push(status.result.counted.toLocaleString('de-CH') + ' Dateien gezählt');
                     }
+                    if (status.phase === 'selecting' && typeof status.scanned === 'number' && typeof status.scan_total === 'number') {
+                        parts.push(status.scanned.toLocaleString('de-CH') + ' von ' + status.scan_total.toLocaleString('de-CH') + ' Auftragseinträgen geprüft');
+                    }
+                    if (status.result && typeof status.result.test_orders === 'number') {
+                        parts.push(status.result.test_orders + ' Auftragsgruppen, ' + status.result.test_manifests + ' Erfassungen und ' + status.result.test_photos + ' Bilder übernommen');
+                    }
                     if (typeof status.verified === 'number') parts.push(status.verified + ' Dateien geprüft');
                     if (status.result && typeof status.result.verified === 'number') parts.push(status.result.verified + ' Einträge geprüft');
                     if (status.result && status.result.import) {
@@ -84,12 +90,17 @@ declare(strict_types=1);
                         if (status.state === 'completed') {
                             progress.value = 100;
                             label = 'Lauf abgeschlossen: 100 %';
+                        } else if (status.state === 'running' && status.phase === 'selecting'
+                            && Number.isInteger(status.scan_total) && status.scan_total > 0
+                            && Number.isInteger(status.scanned) && status.scanned <= status.scan_total) {
+                            progress.value = Math.min(99, Math.floor(status.scanned * 100 / status.scan_total));
+                            label = 'Auftragsauswahl: ' + progress.value + ' % (' + status.scanned + ' von ' + status.scan_total + ' Einträgen)';
                         } else if (status.state === 'running' && status.phase === 'copying' && status.result
                             && Number.isInteger(status.result.total) && status.result.total > 0) {
                             var processed = (status.result.copied || 0) + (status.result.unchanged || 0);
                             if (processed <= status.result.total) {
                                 progress.value = Math.min(99, Math.floor(processed * 100 / status.result.total));
-                                label = 'Kopierphase: ' + progress.value + ' % geschätzt (' + processed + ' von ' + status.result.total + ' Dateien bei der Vorzählung)';
+                                label = 'Kopierphase: ' + progress.value + ' % geschätzt (' + processed + ' von ' + status.result.total + ' Dateien)';
                             } else {
                                 label = 'Quelle hat sich seit der Vorzählung verändert; Prozentwert nicht verfügbar';
                             }
@@ -362,8 +373,9 @@ declare(strict_types=1);
         <form method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="mt-4">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="action" value="test">
+            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="test_import_confirm" id="test_import_confirm" value="1" required><label class="form-check-label" for="test_import_confirm">Ich bestätige die Übernahme der Testaufträge in die laufende App.</label></div>
             <button class="btn btn-outline-primary">Testmigration starten</button>
-            <span class="form-text">Verwendet die zuletzt gespeicherten Einstellungen und kopiert nur wenige Dateien.</span>
+            <span class="form-text">Übernimmt zehn Auftragsgruppen samt Bildern in die App. Bestehende Aufträge und Bilder werden nicht überschrieben; bei Konflikten bricht der Test ab.</span>
         </form>
         <p class="form-text mt-3">Ein reiner Kopierlauf ist keine Abschaltfreigabe. Bei der finalen Übernahme muss die alte App bereits gestoppt sein und bis zur Abschlussprüfung gestoppt bleiben; die App kann dies nicht selbst überprüfen.</p>
     </div>
