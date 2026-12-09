@@ -4,7 +4,130 @@ declare(strict_types=1);
 <div class="card">
     <div class="card-body p-4">
         <h1 class="h4 mb-3">Servermigration</h1>
-        <p class="text-secondary">Quellserver eintragen und speichern, danach Testmigration starten. Status und Fehler erscheinen nach dem Aktualisieren unten. Ohne ausdrückliche Auswahl der finalen Übernahme bleiben Kopien getrennt von der laufenden App.</p>
+        <p class="text-secondary">Quellserver eintragen und speichern, danach Testmigration starten. Ohne ausdrückliche Auswahl der finalen Übernahme bleiben Kopien getrennt von der laufenden App.</p>
+        <div class="border rounded p-3 mb-4" aria-live="polite">
+            <h2 class="h5">Migrationsstatus</h2>
+            <div id="migrationStatus">
+                <?php if ($migrationStatuses === []): ?>
+                    <p class="mb-1">Noch kein Migrationslauf vorhanden.</p>
+                <?php else: ?>
+                    <?php $stateLabels = ['queued' => 'Wartet auf Scheduler', 'running' => 'Läuft', 'completed' => 'Abgeschlossen', 'failed' => 'Fehlgeschlagen', 'invalid' => 'Status ungültig']; ?>
+                    <?php foreach (['test' => 'Testmigration', 'full' => 'Zeitgesteuerter Lauf', 'local' => 'Lokale Übernahme'] as $type => $label): ?>
+                        <?php if (isset($migrationStatuses[$type])): $status = $migrationStatuses[$type]; ?>
+                            <p class="mb-1"><strong><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>:</strong>
+                                <?= htmlspecialchars($stateLabels[$status['state']] ?? (string)$status['state'], ENT_QUOTES, 'UTF-8') ?>
+                                <?php if (isset($status['result']['copied'])): ?> – <?= (int)$status['result']['copied'] ?> kopiert, <?= (int)($status['result']['unchanged'] ?? 0) ?> unverändert<?php endif; ?>
+                                <?php if (!empty($status['error'])): ?> – <?= htmlspecialchars((string)$status['error'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
+                            </p>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
+            <div id="migrationStatusError" class="text-danger small"></div>
+            <div class="form-text">Die Anzeige aktualisiert sich automatisch. Eine Testmigration kopiert nur wenige Dateien und übernimmt keine Daten in die App.</div>
+        </div>
+        <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            var container = document.getElementById('migrationStatus');
+            var errorMessage = document.getElementById('migrationStatusError');
+            var labels = { test: 'Testmigration', full: 'Zeitgesteuerter Lauf', local: 'Lokale Übernahme' };
+            var states = { queued: 'Wartet auf Scheduler', running: 'Läuft', completed: 'Abgeschlossen', failed: 'Fehlgeschlagen', invalid: 'Status ungültig' };
+            var phases = { connecting: 'Verbindung wird aufgebaut', counting: 'Dateien werden gezählt', copying: 'Dateien werden kopiert', verifying: 'Daten werden geprüft', importing: 'Daten werden übernommen' };
+            function timeText(value) {
+                var date = new Date(value);
+                return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('de-CH');
+            }
+            function render(statuses) {
+                container.replaceChildren();
+                var found = false;
+                ['test', 'full', 'local'].forEach(function (type) {
+                    var status = statuses[type];
+                    if (!status || typeof status !== 'object') return;
+                    found = true;
+                    var line = document.createElement('p');
+                    line.className = 'mb-2';
+                    var heading = document.createElement('strong');
+                    heading.textContent = labels[type] + ': ';
+                    line.appendChild(heading);
+                    var parts = [states[status.state] || 'Unbekannter Status'];
+                    if (status.state === 'running' && status.phase) parts.push(phases[status.phase] || status.phase);
+                    if (status.requested_at) parts.push('Beauftragt: ' + timeText(status.requested_at));
+                    if (status.started_at) parts.push('Start: ' + timeText(status.started_at));
+                    if (status.finished_at) parts.push('Ende: ' + timeText(status.finished_at));
+                    if (status.updated_at && status.state === 'running') parts.push('Letzter Fortschritt: ' + timeText(status.updated_at));
+                    if (status.result && typeof status.result.copied === 'number') {
+                        parts.push(status.result.copied + ' kopiert, ' + (status.result.unchanged || 0) + ' unverändert, ' + (status.result.bytes || 0).toLocaleString('de-CH') + ' Bytes');
+                    }
+                    if (status.phase === 'counting' && status.result && typeof status.result.counted === 'number') {
+                        parts.push(status.result.counted.toLocaleString('de-CH') + ' Dateien gezählt');
+                    }
+                    if (typeof status.verified === 'number') parts.push(status.verified + ' Dateien geprüft');
+                    if (status.result && typeof status.result.verified === 'number') parts.push(status.result.verified + ' Einträge geprüft');
+                    if (status.result && status.result.import) {
+                        var imported = status.result.import;
+                        parts.push(imported.users + ' Benutzer, ' + imported.manifests + ' Aufträge, ' + imported.photos + ' Fotoverweise übernommen');
+                        if (imported.backup) parts.push('Sicherung: ' + imported.backup);
+                    }
+                    if (status.notice) parts.push(status.notice);
+                    if (status.error) parts.push('Fehler: ' + status.error);
+                    var last = status.updated_at || status.started_at || status.requested_at;
+                    if (last && Date.now() - new Date(last).getTime() > 120000 && (status.state === 'running' || status.state === 'queued')) {
+                        parts.push('Seit über zwei Minuten keine neue Meldung. Scheduler und Logs prüfen; bei grossen Dateien kann die Übertragung dauern.');
+                    }
+                    line.appendChild(document.createTextNode(parts.join(' – ')));
+                    container.appendChild(line);
+                    if (status.state === 'queued' || status.state === 'running' || status.state === 'completed') {
+                        var progress = document.createElement('progress');
+                        progress.max = 100;
+                        progress.className = 'w-100';
+                        var label = 'Fortschritt noch nicht bestimmbar';
+                        if (status.state === 'completed') {
+                            progress.value = 100;
+                            label = 'Lauf abgeschlossen: 100 %';
+                        } else if (status.state === 'running' && status.phase === 'copying' && status.result
+                            && Number.isInteger(status.result.total) && status.result.total > 0) {
+                            var processed = (status.result.copied || 0) + (status.result.unchanged || 0);
+                            if (processed <= status.result.total) {
+                                progress.value = Math.min(99, Math.floor(processed * 100 / status.result.total));
+                                label = 'Kopierphase: ' + progress.value + ' % geschätzt (' + processed + ' von ' + status.result.total + ' Dateien bei der Vorzählung)';
+                            } else {
+                                label = 'Quelle hat sich seit der Vorzählung verändert; Prozentwert nicht verfügbar';
+                            }
+                        } else if (status.state === 'running' && status.phase === 'verifying' && status.result) {
+                            var total = (status.result.copied || 0) + (status.result.unchanged || 0);
+                            if (total > 0 && typeof status.verified === 'number' && status.verified <= total) {
+                                progress.value = Math.min(99, Math.floor(status.verified * 100 / total));
+                                label = 'Prüfphase: ' + progress.value + ' % (' + status.verified + ' von ' + total + ' Dateien)';
+                            }
+                        }
+                        progress.setAttribute('aria-label', label);
+                        var detail = document.createElement('div');
+                        detail.className = 'form-text mb-2';
+                        detail.textContent = label;
+                        container.appendChild(progress);
+                        container.appendChild(detail);
+                    }
+                });
+                if (!found) container.textContent = 'Noch kein Migrationslauf vorhanden.';
+            }
+            function refresh() {
+                fetch(<?= json_encode(FotoApp\route_url('admin.migration.status'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>, {
+                    headers: { 'Accept': 'application/json' }, cache: 'no-store'
+                }).then(function (response) {
+                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    return response.json();
+                }).then(function (data) {
+                    render(data);
+                    errorMessage.textContent = '';
+                }).catch(function () {
+                    errorMessage.textContent = 'Status konnte nicht aktualisiert werden. Anmeldung, Verbindung und Server-Logs prüfen.';
+                }).finally(function () {
+                    setTimeout(refresh, 5000);
+                });
+            }
+            refresh();
+        });
+        </script>
         <h2 class="h5">Lokalen Export übernehmen</h2>
         <p class="text-secondary">Ein mit <code>bin/export-local.php</code> erstelltes Paket muss zuvor in <code>storage/migration/local-import</code> auf dem Ziel liegen. Die Anleitung beschreibt den Transfer.</p>
         <form method="post" action="<?= htmlspecialchars(FotoApp\route_url('admin.migration'), ENT_QUOTES, 'UTF-8') ?>" class="mb-4">
@@ -242,22 +365,6 @@ declare(strict_types=1);
             <button class="btn btn-outline-primary">Testmigration starten</button>
             <span class="form-text">Verwendet die zuletzt gespeicherten Einstellungen und kopiert nur wenige Dateien.</span>
         </form>
-        <?php foreach (['local' => 'Lokale Übernahme', 'test' => 'Testmigration', 'full' => 'Zeitgesteuerter Lauf'] as $type => $label): ?>
-            <?php if (isset($migrationStatuses[$type])): $status = $migrationStatuses[$type]; ?>
-                <div class="mt-3"><strong><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>:</strong>
-                    <?= htmlspecialchars((string)($status['date'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?> –
-                    <?= htmlspecialchars((string)($status['state'] ?? 'unbekannt'), ENT_QUOTES, 'UTF-8') ?>
-                    <?php if (!empty($status['phase'])): ?> – <?= htmlspecialchars((string)$status['phase'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
-                    <?php if (isset($status['result'])): ?>(<?= (int)($status['result']['copied'] ?? 0) ?> kopiert, <?= (int)($status['result']['unchanged'] ?? 0) ?> unverändert)<?php endif; ?>
-                    <?php if (isset($status['verified'])): ?> – <?= (int)$status['verified'] ?> Dateien geprüft<?php endif; ?>
-                    <?php if (isset($status['result']['verified'])): ?> – <?= (int)$status['result']['verified'] ?> Einträge geprüft<?php endif; ?>
-                    <?php if (isset($status['result']['import'])): ?> – <?= (int)$status['result']['import']['users'] ?> Benutzer, <?= (int)$status['result']['import']['manifests'] ?> Aufträge, <?= (int)$status['result']['import']['photos'] ?> Fotoverweise übernommen<?php endif; ?>
-                    <?php if (!empty($status['result']['import']['backup'])): ?> – Sicherung: <?= htmlspecialchars((string)$status['result']['import']['backup'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
-                    <?php if (!empty($status['notice'])): ?> – <?= htmlspecialchars((string)$status['notice'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
-                    <?php if (!empty($status['error'])): ?> – <?= htmlspecialchars((string)$status['error'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?>
-                </div>
-            <?php endif; ?>
-        <?php endforeach; ?>
         <p class="form-text mt-3">Ein reiner Kopierlauf ist keine Abschaltfreigabe. Bei der finalen Übernahme muss die alte App bereits gestoppt sein und bis zur Abschlussprüfung gestoppt bleiben; die App kann dies nicht selbst überprüfen.</p>
     </div>
 </div>

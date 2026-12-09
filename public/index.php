@@ -503,9 +503,7 @@ if ($route === 'search') {
     $owner = trim((string)($_GET['owner'] ?? ''));
     $hasFilters = $query !== '' || $category !== '' || $owner !== '';
     $page = max(1, min(100000, (int)($_GET['page'] ?? 1)));
-    $searchPage = $hasFilters
-        ? $photos->searchPage($query, $category, $owner, $auth->isAdmin() ? null : (int) $user['id'], $page)
-        : ['results' => [], 'hasNext' => false];
+    $searchPage = $photos->searchPage($query, $category, $owner, $auth->isAdmin() ? null : (int) $user['id'], $page, 10);
 
     View::render('search', [
         'appName' => $config['app_name'],
@@ -784,17 +782,18 @@ if ($route === 'admin.migration' && $method === 'POST') {
     FotoApp\redirect('admin.migration');
 }
 
+if ($route === 'admin.migration.status' && $method === 'GET') {
+    $auth->requireAdmin();
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode(FotoApp\MigrationStatus::read(FotoApp\APP_DATA), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    return;
+}
+
 if ($route === 'admin.migration' && $method === 'GET') {
     $auth->requireAdmin();
     $migrationConfig = FotoApp\MigrationConfig::load();
-    $migrationStatuses = [];
-    foreach (['local' => 'migration-local-import-status.json', 'test' => 'migration-test-status.json', 'full' => 'migration-status.json'] as $type => $file) {
-        $path = FotoApp\APP_DATA . '/' . $file;
-        if (is_file($path)) {
-            $status = json_decode((string)file_get_contents($path), true);
-            $migrationStatuses[$type] = is_array($status) ? $status : ['state' => 'invalid'];
-        }
-    }
+    $migrationStatuses = FotoApp\MigrationStatus::read(FotoApp\APP_DATA);
     View::render('admin_migration', [
         'appName' => $config['app_name'],
         'user' => $user,

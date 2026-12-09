@@ -59,6 +59,10 @@ try {
         throw new RuntimeException('Eine Migration laeuft bereits.');
     }
     if ($test) {
+        $status = ['date' => date('Y-m-d'), 'started_at' => date('c'), 'state' => 'running',
+            'phase' => 'connecting', 'result' => ['copied' => 0, 'unchanged' => 0, 'bytes' => 0]];
+        migrationStatus($statusPath, $status);
+        $started = true;
         $request = FotoApp\APP_DATA . '/migration-test.request';
         if (is_file($request) && !unlink($request)) {
             throw new RuntimeException('Testauftrag konnte nicht entfernt werden.');
@@ -118,12 +122,15 @@ try {
             exit(0);
         }
     }
-    $status = ['date' => date('Y-m-d'), 'started_at' => date('c'), 'state' => 'running', 'result' => ['copied' => 0, 'unchanged' => 0, 'bytes' => 0]];
-    if ($scheduleKey !== null) {
-        $status['schedule_key'] = $scheduleKey;
+    if (!$test) {
+        $status = ['date' => date('Y-m-d'), 'started_at' => date('c'), 'state' => 'running',
+            'phase' => 'connecting', 'result' => ['copied' => 0, 'unchanged' => 0, 'bytes' => 0]];
+        if ($scheduleKey !== null) {
+            $status['schedule_key'] = $scheduleKey;
+        }
+        migrationStatus($statusPath, $status);
+        $started = true;
     }
-    migrationStatus($statusPath, $status);
-    $started = true;
     $final = !$test && !empty($config['final_cutover']);
     if ($final && ((getenv('FOTOAPP_DB_DRIVER') ?: 'sqlite') !== 'mysql'
         || !FotoApp\MigrationSchedule::finalStartAllowed($config, new DateTimeImmutable('now')))) {
@@ -134,17 +141,27 @@ try {
         throw new RuntimeException('Migrationsverzeichnis konnte nicht sicher erstellt werden.');
     }
     $source = new MigrationSource($config);
+    $status['phase'] = 'counting';
+    $status['updated_at'] = date('c');
+    migrationStatus($statusPath, $status);
     $stage = $base . ($test ? '/test' : ($final ? '/final-' . bin2hex(random_bytes(8)) : '/full'));
     $lastProgress = 0;
-    $copy = new MigrationCopy($source, $stage, static function (array $result) use (&$status, &$lastProgress, $statusPath): void {
+    $total = null;
+    $copy = new MigrationCopy($source, $stage, static function (array $result) use (&$status, &$lastProgress, &$total, $statusPath): void {
         if (time() - $lastProgress >= 5) {
-            $status['result'] = $result;
+            $status['result'] = $total === null ? $result : $result + ['total' => $total];
             $status['updated_at'] = date('c');
             migrationStatus($statusPath, $status);
             $lastProgress = time();
         }
     });
-    $result = $copy->run($config, $test);
+    $total = $copy->countFiles($config, $test);
+    $status['phase'] = 'copying';
+    $status['result'] = ['copied' => 0, 'unchanged' => 0, 'bytes' => 0, 'total' => $total];
+    $status['updated_at'] = date('c');
+    migrationStatus($statusPath, $status);
+    $lastProgress = 0;
+    $result = $copy->run($config, $test) + ['total' => $total];
     if ($final) {
         $status['phase'] = 'verifying';
         $status['result'] = $result;
@@ -180,7 +197,10 @@ try {
     error_log('Migration fehlgeschlagen: ' . $message);
     if ($started) {
         try {
-            $failedStatus = ['date' => date('Y-m-d'), 'finished_at' => date('c'), 'state' => 'failed', 'error' => $message];
+            $failedStatus = $status;
+            $failedStatus['finished_at'] = date('c');
+            $failedStatus['state'] = 'failed';
+            $failedStatus['error'] = $message;
             if ($scheduleKey !== null) {
                 $failedStatus['schedule_key'] = $scheduleKey;
             }

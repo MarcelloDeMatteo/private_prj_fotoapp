@@ -79,6 +79,23 @@ try {
         || $repo->searchPage('AB_', '', '', 99, 1, 2)['results'] !== []) {
         throw new RuntimeException('Gruppierte Suchseiten oder Benutzerfilter stimmen nicht.');
     }
+    for ($i = 0; $i < 11; $i++) {
+        $extra = $manifest;
+        $extra['manifest_id'] = 'paging_' . $i;
+        $extra['order_number'] = 'PAGE_' . $i;
+        $extra['search_blob'] = strtolower($extra['order_number']);
+        $repo->saveManifest($extra);
+    }
+    $firstPage = $repo->searchPage('', '', '', 42, 1, 10);
+    $secondPage = $repo->searchPage('', '', '', 42, 2, 10);
+    $firstOrders = array_unique(array_column($firstPage['results'], 'order_number'));
+    $secondOrders = array_unique(array_column($secondPage['results'], 'order_number'));
+    if (!$firstPage['hasNext'] || $secondPage['hasNext'] || count($firstOrders) !== 10
+        || count($secondOrders) !== 4 || array_intersect($firstOrders, $secondOrders) !== []
+        || count($repo->searchPage('PAGE_10', '', '', 42, 1, 10)['results']) !== 1) {
+        throw new RuntimeException('Ungefilterte Zehnerseiten oder Suche stimmen nicht.');
+    }
+    $db->exec("DELETE FROM manifests WHERE LEFT(manifest_id, 7) = 'paging_'");
     $db->exec("DELETE FROM manifests WHERE manifest_id IN ('order_2', 'order_3', 'order_4')");
     $manifest['order_number'] = 'updated';
     $repo->saveManifest($manifest);

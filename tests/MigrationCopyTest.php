@@ -51,12 +51,16 @@ try {
     }
     $source = new MigrationSource($config);
     $progress = static function (array $result): void {};
-    $test = (new MigrationCopy($source, $stage . '/test', $progress))->run($config, true);
-    if ($test['copied'] !== 10 || is_file($stage . '/test/uploads/photo4.jpg')) {
+    $testCopy = new MigrationCopy($source, $stage . '/test', $progress);
+    $testTotal = $testCopy->countFiles($config, true);
+    $test = $testCopy->run($config, true);
+    if ($testTotal !== 10 || $test['copied'] !== 10 || is_file($stage . '/test/uploads/photo4.jpg')) {
         throw new RuntimeException('Testmigration hat nicht die erwartete begrenzte Menge kopiert.');
     }
-    $full = (new MigrationCopy($source, $stage . '/full', $progress))->run($config, false);
-    if ($full['copied'] !== 16 || file_get_contents($stage . '/full/uploads/photo4.jpg') !== 'image4'
+    $fullCopy = new MigrationCopy($source, $stage . '/full', $progress);
+    $fullTotal = $fullCopy->countFiles($config, false);
+    $full = $fullCopy->run($config, false);
+    if ($fullTotal !== 16 || $full['copied'] !== 16 || file_get_contents($stage . '/full/uploads/photo4.jpg') !== 'image4'
         || !is_file($stage . '/full/storage/data/123/numeric.json')) {
         throw new RuntimeException('Vollstaendige Kopie stimmt nicht.');
     }

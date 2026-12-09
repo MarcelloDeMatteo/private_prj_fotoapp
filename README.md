@@ -12,8 +12,8 @@ Schlanke PHP-Anwendung für Handscanner und Admin-Arbeitsplätze.
 - Admin-Verwaltung für Benutzer, Kategorien und Systemeinstellungen
 - Lokaler Speicher oder optional FTP/SFTP-Konfiguration
 
-Die Suche lädt ohne Filter keine Aufträge. Gefilterte Ergebnisse werden in
-Seiten mit höchstens 50 Auftragsgruppen angezeigt.
+Die Suche zeigt auch ohne Filter Aufträge, jeweils höchstens 10 Auftragsgruppen
+pro Seite. Suchbegriff, Kategorie und Benutzer grenzen die Ergebnisse ein.
 
 ## Voraussetzungen
 
@@ -253,9 +253,15 @@ eingeschränkten Dateirechten gespeichert. Den Host und dessen Backups schützen
 
 Nach dem Speichern startet **Testmigration starten** einen Hintergrundauftrag:
 Er kopiert die SQLite-Datei und jeweils höchstens drei Dateien aus `data`,
-`manifests` und den Uploads nach `storage/migration/test`. Den Status nach
-kurzer Zeit durch erneutes Öffnen der Servermigration prüfen. Die Testkopie
+`manifests` und den Uploads nach `storage/migration/test`. Der Status oben auf
+der Servermigrationsseite aktualisiert sich automatisch und zeigt Warteschlange,
+Fortschritt, Ergebnis und Fehler. Die Testkopie
 verändert weder die aktive App noch den Quellserver.
+Der Prozentbalken zeigt während der Kopie den geschätzten Anteil der bei einer
+zusätzlichen Verzeichniszählung gefundenen Dateien; Änderungen der Quelle können
+die Schätzung beeinflussen. Bei einer finalen Übernahme folgen nach der Kopie
+noch Inhaltsprüfung und Datenübernahme. Erst der Status **Abgeschlossen**
+zeigt 100 % für den gesamten Lauf.
 Der Bericht liegt in `storage/data/migration-test-status.json`; zusätzliche
 Fehlermeldungen des Hintergrunddiensts zeigt `docker compose logs --tail 100 migration-scheduler`.
 
